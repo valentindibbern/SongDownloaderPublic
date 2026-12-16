@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 REPO = Path(__file__).resolve().parents[1]
@@ -15,22 +16,54 @@ from songdownloader.setup_windows import registry_path
 from tests.terminal_console import Console
 
 
+def invoke_setup(console, setup, args=(), *, answer=None, status=0, timeout=240):
+    """Read each new prompt before sending native keys and retain failures."""
+    previous = console.snapshot()["lines"]
+
+    def new_lines():
+        current = console.snapshot()["lines"]
+        # The first write can extend the previous cursor line.
+        start = len(previous) - 1
+        if start < 0 or len(current) <= start:
+            return current
+        return [current[start].removeprefix(previous[start]), *current[start + 1:]]
+
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen([setup, *args]) as process:
+        try:
+            if answer is not None:
+                prompt = "Apply exactly these changes?"
+                while process.poll() is None and time.monotonic() < deadline:
+                    if prompt in " ".join(new_lines()):
+                        console.type_line(answer)
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise RuntimeError("Setup did not show its confirmation prompt")
+            result = process.wait(timeout=max(0, deadline - time.monotonic()))
+            if result != status:
+                raise RuntimeError(f"Setup returned {result}, expected {status}")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            tail = "\n".join(new_lines()[-30:])
+            raise RuntimeError(f"Setup {args}: {error}\nConsole output:\n{tail}") from error
+
+
 def exercise(setup, hosted):
     root = Path(os.environ["LOCALAPPDATA"]) / "SongDownloader"
     folder = root / "bin"
     settings = Path(os.environ["APPDATA"]) / "SongDownloader/songdl.local.json"
     console = Console()
+    console.resize(120)
 
     def invoke(*args, answer=None, status=0):
-        if answer is not None:
-            console.type_line(answer)
-        result = subprocess.run([setup, *args], timeout=240)
-        require(result.returncode == status, f"Setup {args} returned {result.returncode}")
+        invoke_setup(console, setup, args, answer=answer, status=status)
 
     original = registry_path()
     require(not root.exists(), "Expected an empty test profile")
     invoke(answer="n", status=1)
-    require("Apply exactly these changes?" in " ".join(console.snapshot()["lines"]), "No installer prompt")
     require(not root.exists() and registry_path() == original, "Rejected install wrote changes")
     if not hosted:
         return

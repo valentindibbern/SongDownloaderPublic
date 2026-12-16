@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Synchronize native Windows setup tests with each confirmation prompt and report console output if setup fails.
+
 - Keep Windows builds and source setup independent of the private planning directory so selected source snapshots can be used on their own.
 
 ## 1.0.0
