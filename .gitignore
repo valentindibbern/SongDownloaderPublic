@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local configuration and runtime data
+logs/
+.env
+.env.*
+!.env.example
+*.log
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Downloaded media and temporary files
+*.mp3
+*.m4a
+*.webm
+*.mp4
+*.part
+*.ytdl
+
+# Editor and operating system files
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store
+.research/
+.test-data/
+*.whl
+songdl.local.json
+.songdl-config-*.json

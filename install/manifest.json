@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "platform": "windows-x86_64",
+  "tools": {
+    "uv": {
+      "version": "0.13.9",
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-pc-windows-msvc.zip",
+      "sha256": "edd61f7f5728a56cc62455386661860bdfc7bab65872f39b0c25bdcc1d8e1beb",
+      "member": "uv.exe"
+    },
+    "yt-dlp": {
+      "version": "2026.11.23",
+      "ejs": "0.8.0",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.exe",
+      "sha256": "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c"
+    },
+    "deno": {
+      "version": "2.9.8",
+      "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip",
+      "sha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf",
+      "member": "deno.exe"
+    },
+    "ffmpeg": {
+      "version": "9.1",
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+      "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+      "member": "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe"
+    }
+  }
+}
