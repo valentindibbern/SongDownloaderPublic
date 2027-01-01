@@ -81,7 +81,7 @@ class ProgressTests(unittest.TestCase):
         self.assertNotIn("%", stream.getvalue())
         progress.close()
 
-    def test_redirected_output_is_brief_and_keeps_errors(self):
+    def test_redirected_progress_leaves_error_reporting_to_the_caller(self):
         stream = io.StringIO()
         progress = DownloadProgress(stream, interactive=False)
         for value in range(50):
@@ -89,8 +89,8 @@ class ProgressTests(unittest.TestCase):
         progress.line(update(status="finished", downloaded=100, total=100))
         progress.line("ERROR: Verbindung unterbrochen\n")
         self.assertNotIn("\r", stream.getvalue())
-        self.assertEqual(len(stream.getvalue().splitlines()), 2)
-        self.assertIn("Verbindung unterbrochen", stream.getvalue())
+        self.assertEqual(len(stream.getvalue().splitlines()), 1)
+        self.assertIn("Download abgeschlossen", stream.getvalue())
 
     def test_message_clears_shortened_bar_and_next_output_is_separate(self):
         stream = io.StringIO()
@@ -99,8 +99,8 @@ class ProgressTests(unittest.TestCase):
             progress.line(update(downloaded=1, total=100, eta=10000))
             progress.line(update(downloaded=2, total=100, eta=1))
         self.assertTrue(stream.getvalue().endswith("    "))
-        progress.line("ERROR: Test\n")
-        self.assertIn("\nERROR: Test\n", stream.getvalue())
+        progress.line("WARNING: Test\n")
+        self.assertIn("\nWARNING: Test\n", stream.getvalue())
 
     def test_real_child_streams_messages_and_reports_exit_code(self):
         lines = []

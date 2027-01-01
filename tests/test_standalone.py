@@ -42,7 +42,7 @@ class StandaloneTests(unittest.TestCase):
         self.enterContext(patch.object(maintenance, "idle"))
         self.idle = self.enterContext(patch.object(setup, "idle"))
         self.verify = self.enterContext(patch.object(setup, "verify"))
-        self.launch = self.enterContext(patch.object(setup.subprocess, "run"))
+        self.launch = self.enterContext(patch.object(setup, "checked"))
 
     def get_path(self):
         return self.path, 2

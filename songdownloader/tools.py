@@ -11,6 +11,8 @@ import threading
 from collections import deque
 
 from .diagnostics import DISABLED, clean_text
+from .progress import PREFIX
+from .terminal import strip_escapes
 
 
 class ScriptError(RuntimeError):
@@ -69,10 +71,11 @@ def run(arguments: list[str], *, on_line=None, diagnostics=None, quiet=False, in
         try:
             if output:
                 for line in process.stdout:
-                    if line.strip():
-                        message = clean_text(line.strip())
+                    stripped = strip_escapes(line).strip()
+                    if stripped and stripped != "ERROR:" and not stripped.startswith(PREFIX):
+                        message = clean_text(stripped)
                         tail.append(message)
-                        if re.search(r"(?i)\b(error|failed|failure|invalid|denied|unable|not found|no such|cannot|could not)\b", message):
+                        if re.search(r"(?i)\b(error|failed|failure|invalid|denied|unable|not found|no such|cannot|could not|timed out)\b", message):
                             failures.append(message)
                             context = 2
                         elif context and line.startswith((" ", "\t")):
@@ -96,10 +99,10 @@ def run(arguments: list[str], *, on_line=None, diagnostics=None, quiet=False, in
                 writer.join(timeout=5)
     diag.event("app", "tool_finished", tool=arguments[0], exitcode=code, elapsed=time.monotonic() - started)
     if code:
-        # Keep an available cause even if routine shutdown output fills the tail.
-        details = list(dict.fromkeys([*failures, *tail]))[-18:]
+        # Prefer a cause over routine output after the failure.
+        details = list(dict.fromkeys(failures or tail))[-3:]
         raise ScriptError(
-            f"{Path(arguments[0]).name} hat den Schritt mit Exitcode {code} beendet. "
+            f"{Path(arguments[0]).name} wurde mit Exitcode {code} beendet.\n"
             + ("Ursache: " + " | ".join(details) if details else
                "Keine Fehlermeldung verfügbar." if output else "Die Originalmeldung steht darüber."))
 

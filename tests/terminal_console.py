@@ -156,7 +156,7 @@ def fixture(*, panel=False):
 
     def on_write(text):
         nonlocal prompts
-        if not panel and "\nSongvorschläge\n" in text:
+        if not panel and "Schlüssel wählen | j/y: Hauptempfehlung" in text:
             prompts += 1
             snapshots.append({"phase": "before_resize_at_choice", **console.snapshot()})
             for width in (60, 120, 80):

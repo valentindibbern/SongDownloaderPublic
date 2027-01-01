@@ -4,7 +4,6 @@ from html.parser import HTMLParser
 from http.client import HTTPException
 import json
 import re
-import sys
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
@@ -17,7 +16,7 @@ from .metadata import normalized
 from .models import SourceItem
 from .source_probe import Probe, base_arguments, probe
 from .sources import source_item
-from .terminal import display, terminal_width, wrap
+from .terminal import display, write_lines
 from .tools import ScriptError, capture_json
 
 
@@ -161,16 +160,16 @@ def select_audio(hint, choices, rejected=(), *, diagnostics=None):
     from .cli import interactive_terminal
     if not interactive_terminal():
         raise DownloadRejected("Quellenwahl erfordert ein interaktives Terminal; keine Pipe/NUL-Eingabe.")
-    width = terminal_width(sys.stdout)
-    lines = [f"Angefragt über Spotify: {hint.title}", hint.canonical_url,
-             "Nur öffentliche Titelvorschau, keine Spotify-Interpret-/Album-/Laufzeitdaten oder Spotify-Tags.",
-             "Tatsächliche Audioquelle: YouTube. Gleicher Titel bedeutet nicht gleiche Aufnahme."]
+    lines = ["YouTube-Audioquelle wählen",
+             f"  Spotify-Titelvorschau: {hint.title} | {hint.canonical_url}",
+             "  Öffentliche Titelvorschau ohne Spotify-Tags. Gleicher Titel kann eine andere Aufnahme sein.", ""]
     for choice in choices:
         item = choice.source.item
-        lines += [f"[{choice.key}] {display(item.title)}", f"Kanal: {display(item.uploader)}; Laufzeit: {item.duration if item.duration else 'unbekannt'} s",
-                  item.canonical_url, choice.note]
+        duration = f"{item.duration:g} s" if item.duration is not None else "Laufzeit unbekannt"
+        lines += [f"[{choice.key}] {display(item.title)} | {display(item.uploader)} | {duration}",
+                  f"  {item.canonical_url} | {choice.note}"]
     lines.extend(rejected)
-    print("\n".join(part for line in lines for part in wrap(line, width)), flush=True)
+    write_lines(*lines, tone="phase")
     if not choices:
         raise DownloadRejected("Keine passenden verfügbaren YouTube-Treffer; nichts herunterladen.")
     by_key = {c.key: c for c in choices}
@@ -187,4 +186,4 @@ def select_audio(hint, choices, rejected=(), *, diagnostics=None):
                 diagnostics.event("metadata", "audio_source_selected", spotify_id=hint.item_id,
                                   youtube_id=selected.item.item_id, key=answer)
             return selected
-        print("Keine eindeutige verfügbare Quelle. Angezeigten v-Schlüssel wählen oder n.")
+        write_lines("Keine eindeutige verfügbare Quelle. Angezeigten v-Schlüssel wählen oder n.", tone="warning")

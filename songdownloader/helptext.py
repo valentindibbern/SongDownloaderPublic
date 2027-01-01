@@ -4,6 +4,8 @@ from .settings import BITRATES, SETTINGS
 
 EXAMPLES = """Beispiele (VIDEO_ID/ARTIST/TRACK ersetzen; TRACK_ID = 22 Zeichen; URLs zitieren):
   songdl \"https://www.youtube.com/watch?v=VIDEO_ID\"
+  songdl --download-only \"https://www.youtube.com/watch?v=VIDEO_ID\"
+  songdl --download-only --verbose \"https://www.youtube.com/watch?v=VIDEO_ID\"
   songdl \"https://www.youtube.com/watch?v=VIDEO_ID\" --audio-quality 192K --layout flat
   songdl --output \"D:/Music\" --downloads \"D:/Incoming\" \"https://www.youtube.com/watch?v=VIDEO_ID\"
   songdl --config \"D:/Settings/songdl.json\" config show --json
@@ -41,9 +43,12 @@ TOPICS = {
   Standardwerte < Konfigurationsdatei < temporäre URL-Optionen. Installierte
   Werkzeuge sind Suchstandardwerte, keine zusätzliche Umgebungsvariablen-Ebene.
   show/get lesen nur: keine URL, Programme, Logs oder Ordner notwendig.
+  show zeigt Ordner, Qualität und Ablage zuerst. downloads folgt output,
+  solange kein eigener Downloadordner gespeichert ist.
   show --json liefert config_path, exists, values und origins (default/config/
   installed; bei URL-Optionen intern cli). Nur öffentliche Werte erscheinen.
   set/reset zeigen Werte, Auswirkungen, Zieldatei, Ordner und Sicherung vorher.
+  Bei einer Ablageänderung zeigt die Vorschau einen Pfad mit fiktiven Songdaten.
   Nur j/ja/y/yes bestätigt. Enter, n, EOF und Pipes schreiben nichts; kein --yes.
   Unveränderte Operationen liefern 0 ohne Schreiben/Bestätigung. Reset entfernt
   nur den genannten Override. Andere/alte Felder bleiben erhalten; Formatierung
@@ -55,7 +60,7 @@ TOPICS = {
 """,
     "audio": """Audio
   Nur MP3. --audio-quality: VBR 0 (beste) bis 9, oder Bitrate aus der Liste.
-  Die Einstellung wird direkt an yt-dlp --audio-quality weitergegeben.
+  Die Einstellung gilt für die MP3-Konvertierung in beiden Downloadpfaden.
   Bitrate ist ein Konvertierungswunsch, keine verifizierte CBR-Garantie oder
   Verbesserung der Quellqualität. Tagging transcodiert die MP3 nicht erneut.
 """,
@@ -96,6 +101,12 @@ TOPICS = {
   Vor Download Quelle/Format, Unsicherheit, MP3-Ziel und Arbeitsordner prüfen.
   Nur j/ja/y/yes startet Medienschreiben; Enter/n/EOF nicht. Erst danach die
   separate Metadaten-/Ablagewahl. SoundCloud-Schlüssel: sc.
+  --download-only beendet den Lauf nach der bestätigten MP3-Konvertierung mit
+  gespeichertem Pfad und Status 0. Audioerkennung, Katalogabgleich und Ablage
+  entfallen. Spotify-Titelabfrage und YouTube-Quellenwahl gelten weiterhin.
+  Direkter YouTube-Download: bei Netzabbruch bis zu zwei automatische Versuche
+  im selben Lauf, nach 1 und 3 Sekunden. Nur einen bestätigten Restbereich anhängen.
+  Bei Abbruch bleibt die Teildatei erhalten. Ein neuer Aufruf beginnt von vorn.
   Provider-ID-Dateinamen mit Kollisionssuffix; Arbeitsreste bei Fehlern behalten.
   Keine Rohmetadaten/Medien-URLs auf Platte; kein stiller Format-/Quellenwechsel.
   Erkennung ist experimentell; Konflikte/fehlende Daten beachten.
@@ -106,6 +117,9 @@ TOPICS = {
   Datei plus verbleibende Quelle prüfen, bevor erneut gestartet wird.
 """,
     "diagnostics": """Diagnose und Status
+  --verbose zeigt bei URL-Läufen das ausgewählte Audioformat, temporäre Dateien
+  und bereinigte Werkzeugmeldungen im Terminal. Gilt auch mit --download-only.
+  --verbose allein schreibt keine Logs. NO_COLOR schaltet Terminalfarben aus.
   -d/--debug gilt nur für URL-Läufe. Installierte Logs: unter dem Benutzer-
   Installationsordner/logs; Checkout: <Projekt>/logs. Der genaue Laufpfad wird gedruckt.
   app.log, download.log, recognition.jsonl, metadata.jsonl entstehen bei Bedarf.

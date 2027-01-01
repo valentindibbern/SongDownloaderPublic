@@ -1,6 +1,6 @@
 [project]
 name = "songdownloader"
-version = "1.0.0"
+version = "1.1.0"
 description = "Confirm and download one public YouTube video or SoundCloud track as MP3 before reviewed metadata filing."
 requires-python = ">=3.11"
 dependencies = [

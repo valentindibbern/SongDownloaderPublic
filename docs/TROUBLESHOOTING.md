@@ -54,6 +54,10 @@ This checks location without executing the configured program. A present file ma
 
 ## Standalone startup and recovery
 
+If `sd --update` cannot find a stable release or a matching package, check the public release page and continue using the current installation. A release asset must have the expected name and a GitHub SHA-256 digest. For checksum or connection errors, retry after checking the release and network. If the original `sd` command returns `3`, read the final result in the maintenance console. If that console cannot start, check its reported temporary path and whether your Windows PowerShell policy permits the helper script.
+
+If full removal stops after `sd` has disappeared, close managed processes and run `.\NAME-Setup.exe --uninstall-all` from an independently verified setup package outside the installation. Review the remaining paths before approving the retry. Keep unidentified files until you can establish their ownership. See [maintenance](USAGE.md#update-or-uninstall).
+
 Check the trusted hashes, extract the entire ZIP, and run `.\sd.exe --check-bundle` or `.\NAME-Setup.exe --verify` from a terminal. Keep the adjacent _internal files. Check extraction space, profile and Music folder availability, and security-policy messages. A missing import in a frozen copy requires a verified replacement build. Installing global Python packages does not repair that folder.
 
 If setup reports a concurrent operation, wait for it to finish and rerun the preview. A changed user PATH or staged file can also abort activation. Use [the maintenance procedure](USAGE.md#update-or-uninstall) for your installation type. If an update stops, preserve the displayed stage and retired paths under the installation root. Check the active executable by absolute path and inspect the result before retrying. After a forced shutdown during a directory switch, keep retired copies until you have verified a working installation. Close managed processes, resolve access or disk-space problems and retry with a trusted installer. Never delete a changed file, unknown directory or ownership marker to force success. Inspect any partially removed files before reviewing a new proposal.
@@ -77,7 +81,7 @@ foreach ($file in @($download, $target)) {
 | Observation | What it can mean | Safe next action |
 | --- | --- | --- |
 | Neither file exists | A pre-download refusal, failed conversion, different paths or an inaccessible drive | Recheck the approved paths and any printed `.songdl-*` directory. Keep partial files |
-| Only the download exists | Final refusal, no usable proposal or failure before publication | Play the retained MP3 locally if appropriate. Keep it while investigating the metadata or destination |
+| Only the download exists | Successful `--download-only` run, final refusal, no usable proposal or failure before filing | Check the final message. `MP3 gespeichert` gives the exact path for download-only mode. For other outcomes, keep the retained MP3 while investigating |
 | Only the target exists | Expected after successful filing | Check the approved filename, tags and playback. An existing file alone cannot prove this run created it |
 | Both exist | Source removal failed, or a different file occupied the target during filing | Read the exact error. Preserve both copies. Check the selected metadata and playback before deciding whether any manual cleanup is appropriate |
 
@@ -115,7 +119,8 @@ Download approval is separate from final tags/filing. If an approved media URL e
 | Configuration writing fails or was interrupted | Check the exact config, `.songdl-config-work-*` and `.songdl-config-backup-*` paths. Resolve permissions/linked-path problems and concurrent edits before retrying. Preserve recovery files; a failure after publication does not prove old settings are still active. | Current file, original-byte backup and any retained work copy; unrelated fields are preserved |
 | Arguments or noninteractive input are rejected | Read `--help`; quote one actual YouTube video URL. Run in a real terminal. Piping `yes`, Enter/EOF or Windows NUL never supplies approval. | No approved tag/file operation; examine whether any download was actually started |
 | Spotify title preview fails or no YouTube choices remain | Use a direct public HTTPS `/track/ID` URL, with only optional `si` tracking. Read the Spotify/YouTube phase; reject uncertain artist/version matches. No account/key/cookie is required. Stop on 429/timeouts and retry later rather than forcing another endpoint. | No media before both an explicit v-key and download approval; after failure retain reported working files. A new invocation searches again; it cannot resume the old approval. |
-| Download or conversion fails | Read `Download / MP3-Konvertierung`, the external-tool cause and exit code. Check URL availability, space/access and configured tools; do not assume recognition caused it. | The printed download folder can contain original/partial files |
+| Download or conversion fails | Read the error block for `Download / MP3-Konvertierung`, including the tool cause and exit code when available. For more console detail on an approved retry, add `--verbose`. | The printed working folder can contain source or partial files. The planned MP3 path alone does not confirm a saved file. |
+| Transfer reports a connection reset or read timeout | For direct YouTube audio, watch for the next attempt in the same run. The retry notice shows the wait and retained bytes. See [download recovery](#resume-an-interrupted-download). | Keep the reported working folder and partial file after a final failure or cancellation. A new invocation uses a fresh working folder. |
 | No usable proposal, missing release data or conflicting identities | Read each source's status and evidence. Reject uncertain results or explicitly choose a usable displayed alternative. Do not infer missing tags from a video title. | Unapproved download remains at `Quelle` |
 | HTTP 429 or recognition timeout | Stop repeated attempts and try later if appropriate. A remote service limit is not evidence that reinstalling/deleting config will help. Other sources may still offer usable, explicitly uncertain proposals. | Retained download; restarting the full command may contact services again |
 | Table looks repeated after resizing | Record the terminal/panel, widths/resize trigger and what the visible/copy output shows. Use the offline fixture below; visible redraw does not establish repeated tagging. | Captured stream events and actual files; keep original display evidence |
@@ -125,9 +130,15 @@ Download approval is separate from final tags/filing. If an approved media URL e
 
 Normal conversion/recognition can be quiet. Wait for the choice or a failure; a completed download bar alone is not a completed song filing. Ctrl+C cancels with status 130; read any partial-completion message if cancellation occurs during filing.
 
-Immediately after a native command in PowerShell, `$LASTEXITCODE` reports its status. Application codes are `0` approved completed filing, `1` rejection/no usable result/failure (including partial completion), `2` invalid arguments and `130` cancellation. uv/setup failures can have their own statuses. Status 1 alone does not distinguish a deliberate rejection from a technical failure: retain the message too.
+Immediately after a native command in PowerShell, `$LASTEXITCODE` reports its status. URL runs return `0` after successful filing or saving the MP3 in download-only mode, `1` on rejection/no usable result/failure (including partial completion), `2` for invalid arguments and `130` on cancellation. uv/setup failures can have their own statuses. Status 1 alone does not distinguish a deliberate rejection from a technical failure: retain the message too.
 
 Information commands/config reads/no-ops/approved config writes also return 0. Invalid settings or malformed configuration return 2; I/O failures or rejected/noninteractive config writes return 1. Help/manual/examples still work with broken settings, without tool execution or logs. Use `config show --json` to inspect public values and origins; never pipe `yes` to bypass a write or media choice.
+
+## Resume an interrupted download
+
+For direct HTTP(S) YouTube audio, a connection reset, read timeout or premature end of a response with a known length can trigger up to two attempts in the same approved run. The status line shows the next attempt, wait and already retained byte count. A continuation needs a known total size and a strong entity tag or a qualifying Last-Modified date. The server must confirm the same audio and exact remaining byte range.
+
+If retries run out, the range or identity cannot be verified, or media access expires, read the cause and keep the printed partial path. Rate limiting also stops the transfer. Starting the command again uses a new working folder. SoundCloud and fragmented audio keep their existing transfer behavior.
 
 ## Collect local diagnostics only when useful
 

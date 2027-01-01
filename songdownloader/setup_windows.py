@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -14,20 +15,33 @@ import urllib.request
 import uuid
 import zipfile
 
+from .diagnostics import clean_text
+from .terminal import write_lines
+
 
 OWNER = {"owner": "SongDownloader", "schema": 1}
+PRIVATE = "private-files.json"
 
 
 def read_json(path): return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 def write_json(path, value): Path(path).write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
 
+def linked(path):
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return (stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_reparse_tag", None) == stat.IO_REPARSE_TAG_MOUNT_POINT)
+
+
 def within(path, root):
     path, root = Path(os.path.abspath(path)), Path(os.path.abspath(root))
     if not path.is_relative_to(root) or path == root:
         raise ValueError(f"Path outside owned directory: {path}")
     for component in (path, *path.parents):
-        if component.is_symlink() or (hasattr(component, "is_junction") and component.is_junction()):
+        if linked(component):
             raise ValueError(f"Linked installation path is not allowed: {component}")
         if component == root: break
     return path
@@ -36,6 +50,47 @@ def within(path, root):
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def record_private_files(root, baseline):
+    if not baseline.is_file():
+        return
+    marker = within(root / PRIVATE, root)
+    previous = read_json(marker) if marker.exists() else {"owner": OWNER, "files": {}, "directories": []}
+    if previous["owner"] != OWNER:
+        raise ValueError(f"Invalid private files inventory: {marker}")
+    known = {name.casefold() for name in read_json(baseline)}
+    files = {}
+    directories = []
+    for name in ("python", "cache"):
+        base = within(root / name, root)
+        if not base.is_dir():
+            continue
+        directories.append(name)
+        for directory, folders, names in os.walk(base):
+            parent = Path(directory)
+            for folder in folders[:]:
+                path = parent / folder
+                if linked(path):
+                    folders.remove(folder)
+                    continue
+                relative = path.relative_to(root).as_posix()
+                if relative.casefold() not in known or relative in previous["directories"]:
+                    directories.append(relative)
+            for name in names:
+                path = parent / name
+                if linked(path) or not path.is_file():
+                    continue
+                relative = path.relative_to(root).as_posix()
+                if relative.casefold() not in known:
+                    files[relative] = digest(path)
+                elif relative in previous["files"]:
+                    # Keep the original checksum so changes to owned files are detected at removal.
+                    files[relative] = previous["files"][relative]
+    temporary = within(root / (PRIVATE + "." + uuid.uuid4().hex), root)
+    write_json(temporary, {"owner": OWNER, "files": files, "directories": directories})
+    temporary.replace(marker)
+    baseline.unlink()
 
 
 def verified_download(record, cache):
@@ -97,9 +152,19 @@ def managed_environment(root):
     return env
 
 
-def checked(arguments, *, env=None):
-    result = subprocess.run([str(arg) for arg in arguments], env=env, check=False)
-    if result.returncode: raise RuntimeError(f"Step failed ({result.returncode}): {arguments[0]}")
+def checked(arguments, *, env=None, timeout=None):
+    result = subprocess.run([str(arg) for arg in arguments], env=env, capture_output=True,
+                            text=True, errors="replace", timeout=timeout)
+    if result.returncode:
+        cause = failure_tail(result)
+        raise RuntimeError(f"{Path(arguments[0]).name} exited with code {result.returncode}."
+                           + (f"\nCause: {cause}" if cause else ""))
+    return result.stdout
+
+
+def failure_tail(result):
+    lines = (result.stderr or result.stdout or "").splitlines()[-4:]
+    return " | ".join(clean_text(line).strip() for line in lines)[:600]
 
 
 def copy_application(source, app):
@@ -128,6 +193,7 @@ def copy_application(source, app):
                 (
                     "install-sd.ps1",
                     "uninstall-sd.ps1",
+                    "maintenance-console.ps1",
                     "build-launcher.ps1"
                 )
             ),
@@ -216,7 +282,6 @@ def _provision_tools(manifest, tools, cache):
     """Provision and check pinned media tools before activating a version."""
     for name in ("yt-dlp", "deno", "ffmpeg"):
         record = manifest["tools"][name]
-        print(f"Provisioning {name} {record['version']}", flush=True)
         archive = verified_download(record, cache)
         destination = tools / (name + ".exe")
         if record.get("member"): extract_tool(archive, record["member"], destination)
@@ -230,11 +295,14 @@ def _provision_tools(manifest, tools, cache):
             ],
             capture_output=True,
             text=True,
-            check=True,
+            errors="replace",
             timeout=30
         )
-        if record["version"] not in result.stdout.splitlines()[0]:
-            raise ValueError(f"Unexpected {name} executable version: {result.stdout[:200]}")
+        if result.returncode:
+            cause = failure_tail(result)
+            raise RuntimeError(f"{name} version check exited with code {result.returncode}. {cause}".strip())
+        if record["version"] not in result.stdout.partition("\n")[0]:
+            raise ValueError(f"Unexpected {name} executable version: {clean_text(result.stdout[:200])}")
 
 
 def _verify_runtime(app, tools, env):
@@ -336,8 +404,11 @@ def install(root, slot, source, config):
     uv = tools / "uv.exe"
     checked([uv, "--version"], env=env)
     within(root / "cache/downloads", root)
+    write_lines("Provision and verify media tools", tone="phase")
     _provision_tools(manifest, tools, root / "cache/downloads")
+    write_lines("Sync locked packages and verify MP3 support", tone="phase")
     _verify_runtime(app, tools, env)
+    record_private_files(root, slot / "private-before.json")
     config.mkdir(parents=True, exist_ok=True)
     write_json(
         app / "installation.json",
@@ -347,6 +418,7 @@ def install(root, slot, source, config):
             "tools": {n: str(tools / (n + ".exe")) for n in ("yt-dlp", "ffmpeg", "deno")}
         }
     )
+    write_lines("Prepare and activate the launcher", tone="phase")
     target = _prepare_launcher(root, slot, app)
     files = {p.relative_to(slot).as_posix(): digest(within(p, slot))
              for p in slot.rglob("*") if p.is_file()}
@@ -354,14 +426,13 @@ def install(root, slot, source, config):
     files["owned.json"] = digest(slot / "owned.json")
     write_json(slot / "checksums.json", {"owner": OWNER, "files": files})
     activate(root, slot, verify=lambda: checked([target, "--version"]))
-    print(f"Installed locally. Restart your terminal/host for USER PATH. Run immediately: {target}")
-    print(f"Settings: {config / 'songdl.local.json'}; diagnostics: {root / 'logs'}")
+    write_lines("Installed locally", "  Restart the terminal, then run sd --version.",
+                f"  Run immediately: {target}", tone="success")
     import_source = source / "songdl.local.json"
     if import_source.is_file():
         quoted = "'" + str(import_source).replace("'", "''") + "'"
-        print(f"Existing checkout settings detected; optionally review/import after setup: sd config import {quoted}")
-        print("Import requires its own preview/consent; the source is preserved. No settings were imported by setup.")
-    print("Online recognition and fresh Windows x64 acceptance are separate; no online test was run.")
+        write_lines("  Optional settings import (separate approval):")
+        print(f"  sd config import {quoted}", flush=True)
 
 
 if __name__ == "__main__":
@@ -373,5 +444,7 @@ if __name__ == "__main__":
             raise ValueError("Use scripts/install-sd.ps1 to preview and approve setup.")
         install(*sys.argv[2:])
     except (Exception, KeyboardInterrupt) as exc:
-        print(f"Setup failed: {exc}. Sources and prior installation are retained; inspect the incomplete version directory.", file=sys.stderr)
+        write_lines("Setup cancelled" if isinstance(exc, KeyboardInterrupt) else "Setup failed",
+                    *str(exc).splitlines(), stream=sys.stderr,
+                    tone="warning" if isinstance(exc, KeyboardInterrupt) else "error")
         sys.exit(130 if isinstance(exc, KeyboardInterrupt) else 1)

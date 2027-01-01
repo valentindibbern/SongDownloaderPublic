@@ -6,6 +6,8 @@
 
 ## Choose the right artifact
 
+For an authorized public release intended for `sd --update`, upload verified assets using `SongDownloader-VERSION-source.zip` for source setup and `SongDownloader-VERSION-windows-x86_64-Setup.exe` for standalone. Replace `VERSION` with the numeric application version and use the matching `vVERSION` release tag. The updater reads the asset size and SHA-256 digest from the release API. Verify each route and the release asset metadata before advertising it. See [GitHub release assets](https://docs.github.com/en/rest/releases/assets).
+
 - A GitHub source ZIP supports source setup and development. Its starter launches a private Python environment.
 - The standalone ZIP contains a console application, Python runtime, native libraries, media tools and guides. Extract the entire folder before starting its real `sd.exe`. Keep the adjacent files together.
 - A single `*-Setup.exe` contains that same verified folder. It unpacks temporary files on startup and installs offline after interactive review. It is unsigned. A separate portable single-file application is outside this build.
@@ -117,7 +119,7 @@ Expand-Archive -LiteralPath .\NAME.zip -DestinationPath .\review
 .\NAME-Setup.exe --verify
 ```
 
-Replace NAME with the exact basename. The offline checks use temporary synthetic audio. The setup check verifies the embedded inventory and starts that copy. The self-test also uses yt-dlp on the generated local MP3 to verify bundled EJS and Deno discovery. The ZIP contents are hashed against the same file inventory as the installer. Neither operation performs an installation. From the checkout you can also repeat the minimal-PATH checks using `uv run --locked -- python -m scripts.verify_dist FULL_PATH_TO_EXE` separately on each executable.
+Replace NAME with the exact basename. The offline checks use temporary synthetic audio. The setup check verifies the embedded inventory, starts that copy and prints `Offline bundle verified` on success. The self-test also uses yt-dlp on the generated local MP3 to verify bundled EJS and Deno discovery. The ZIP contents are hashed against the same file inventory as the installer. Neither operation performs an installation. From the checkout you can also repeat the minimal-PATH checks using `uv run --locked -- python -m scripts.verify_dist FULL_PATH_TO_EXE` separately on each executable.
 
 The version should match `build.json`. The self-test should print `Offline bundle check passed.` and return 0. Look for the expected EJS/Deno report before the success message. The setup verification should also exit 0 without an installation prompt. An unexpected installation question means you should decline and recheck the executable and arguments.
 
@@ -149,7 +151,7 @@ For acceptance, repeat these steps on fresh Windows 10 and 11 x64 accounts witho
 
 The hosted pipeline runs in the primary repository. Public source snapshots include the local build procedure and omit the workflow that uploads internal binaries.
 
-The **Windows standalone** workflow runs on PRs targeting main. For manual runs it must first exist on the default branch. With repository write access, open Actions, select the workflow, choose Run workflow, select the branch and run it. No secret, signing key or release input is needed. A Windows Server 2025 x64 runner bootstraps pinned uv and invokes the same script. The workflow token has read-only contents access. Every build tests a native console rejection. Only the disposable GitHub-hosted workflow opts into a real user PATH change. It installs the packaged executable in a temporary profile, launches fresh cmd and PowerShell processes using the registered value, checks a repeated install and uninstalls twice. It checks restoration of the runner's user PATH and preservation of unrelated files and settings. This does not simulate restarting a desktop terminal host after sign-in.
+The **Windows standalone** workflow runs on PRs targeting main. For manual runs it must first exist on the default branch. With repository write access, open Actions, select the workflow, choose Run workflow, select the branch and run it. No secret, signing key or release input is needed. A Windows Server 2025 x64 runner bootstraps pinned uv and invokes the same script. The workflow token has read-only contents access. A local build checks native console rejection or verifies that an existing registered command blocks installation without writes. Only the disposable GitHub-hosted workflow opts into a real user PATH change. It checks native console rejection, installs the packaged executable in a temporary profile, launches fresh cmd and PowerShell processes using the registered value, checks a repeated install and uninstalls twice. It checks restoration of the runner's user PATH and preservation of unrelated files and settings. This does not simulate restarting a desktop terminal host after sign-in.
 
 Inspect the job steps and failing command in the run log. After success download the artifact labelled with the checked SHA and attempt number within seven days. Unpack the outer Actions archive, compare build.json to the run commit (a PR can use a test merge commit), and verify the hashes above. Only the checked dist outputs are uploaded. A CI artifact is a development build. No release, tag, version or repository setting changes.
 

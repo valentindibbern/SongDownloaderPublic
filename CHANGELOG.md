@@ -2,7 +2,25 @@
 
 ## Unreleased
 
-- Synchronize native Windows setup tests with each confirmation prompt and report console output if setup fails.
+## 1.1.0
+
+- Keep Windows source archive validation and private installation inventory compatible with Python 3.11 and 3.12. Isolate Git configuration in the snapshot tests so they also pass when run as part of the full suite.
+
+- Shorten CLI usage with the URL first and group short and long aliases. Show options in four columns with green short flags, turquoise long flags and yellow values on supported terminals. Wrap help to the terminal width.
+
+- Add installed Windows commands for updates from verified public releases and full uninstall of SongDownloader-owned data. Maintenance completes in a separate console. Add `-v` as an offline alias for `--version`.
+
+- Resume interrupted direct YouTube audio transfers in the approved working directory with up to two retries. Preserve partial files when the server cannot verify the remaining byte range.
+
+- Streamline source and offline setup, download approval, progress and filing previews. Use optional terminal color for phase, success, warning and error labels.
+- Add `--verbose` for selected format, temporary files and sanitized download/conversion detail in the terminal. Direct YouTube retry notices and retained paths appear in both output modes. Local logging remains under `--debug`.
+
+- Add `--download-only` to save an approved MP3 in the download folder and finish before recognition, catalogue lookup or tagging.
+- Put folder, quality and layout settings first in the CLI report, identify inherited download folders, and show a sample library path when previewing layout changes. Add quick settings examples to the README.
+
+- Shorten the no-argument usage hint and download approval. Report the tool failure and recovery paths without embedding internal progress records.
+
+- Synchronize native Windows setup tests with each confirmation prompt, verify rejection on a command conflict, and report console output if setup fails.
 
 - Keep Windows builds and source setup independent of the private planning directory so selected source snapshots can be used on their own.
 

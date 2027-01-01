@@ -1,4 +1,4 @@
-# SongDownloader 1.0.0
+# SongDownloader 1.1.0
 
 Save a public YouTube video or SoundCloud track as an MP3 on Windows x64. A public Spotify track link can also start a YouTube search by title, without a Spotify account or API key. You choose the audio, review the download paths, then decide whether to apply tags and file the song. SoundCloud, Spotify matching and recognition are experimental.
 
@@ -29,16 +29,29 @@ If you have an authorized [unsigned development build](docs/BUILDING.md#choose-t
 Run the first three commands to check startup and see your settings offline. For the last line, substitute a real public video ID and keep the URL quoted.
 
 ```powershell
-sd --version
+sd -v
 sd --help
 sd config show
 sd "https://www.youtube.com/watch?v=VIDEO_ID"
 ```
 
+`sd -v` shows the installed version. `sd --update` checks the public releases and `sd --uninstall` previews removal of the installation, default settings and logs. See [maintenance and recovery](docs/USAGE.md#update-or-uninstall).
+
 1. At `Download prüfen`, check the source, format, quality and paths. Enter declines. Approving with `j` or `y` starts the download and conversion, followed by online recognition and catalogue checks.
+   For direct YouTube audio, the same run can resume a verified partial download after a network interruption. See [download recovery](docs/TROUBLESHOOTING.md#resume-an-interrupted-download).
 2. At `Songvorschläge`, compare the evidence, missing values, `Quelle` and each `Ziel`. A displayed selectable key approves those tags and that path **immediately**. `j` or `y` approves the marked recommendation. Press Enter to keep the unchanged MP3 instead. Use an interactive terminal.
 
 Default quality is MP3 VBR 0. Look for retained files under `downloads` in your Windows Music folder unless you configured another location. Installed and extracted copies share `%APPDATA%\SongDownloader\songdl.local.json`. A checkout uses its own file beside `songdl.py`. See [settings and import](docs/USAGE.md#locate-files-and-change-settings) before switching.
+
+To save only the MP3, add `--download-only` before the quoted URL. After download approval, the program prints the saved path and exits.
+
+Add `--verbose` to see more download and conversion detail in the terminal. It works with `--download-only`.
+
+## Change a setting
+
+- Save a flat library layout for future runs with `sd config set layout flat`. Review the example path before confirming.
+- Use a flat layout for one run with `sd --layout flat "https://www.youtube.com/watch?v=VIDEO_ID"`.
+- Check both folder paths with `sd config show`. The download folder follows the output folder unless you set it separately.
 
 ## Recognition limits
 

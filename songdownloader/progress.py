@@ -3,7 +3,8 @@ import json
 import math
 import sys
 
-from .terminal import display, terminal_width, wrap
+from .diagnostics import clean_text
+from .terminal import strip_escapes, terminal_width, write_lines
 
 PREFIX = "__SONGDL_PROGRESS__"
 TEMPLATE = (
@@ -28,6 +29,8 @@ class DownloadProgress:
         self.width = 0
         self.messages = messages
         self.finished = False
+        self.converting = False
+        self.invalid_reported = False
         self.warning_lines = 0
 
     def close(self):
@@ -36,34 +39,55 @@ class DownloadProgress:
             self.stream.flush()
             self.width = 0
 
+    def start_conversion(self):
+        if not self.converting:
+            self.converting = True
+            self.notice("In MP3 konvertieren", tone="phase")
+
     def line(self, line):
-        line = line.rstrip("\r\n")
+        line = strip_escapes(line).rstrip("\r\n")
         if not line.startswith(PREFIX):
-            line = display(line) if line else ""
-            warning = line.lstrip().startswith(("WARNING:", "ERROR:"))
-            if not self.messages and not warning:
-                if not (self.warning_lines and line.startswith((" ", "\t")) and line.strip()):
-                    self.warning_lines = 0
-                    return
+            stripped = line.lstrip()
+            if stripped.startswith("ERROR:"):
+                self.warning_lines = 0
+                return
+            if stripped.startswith("[ExtractAudio]"):
+                self.start_conversion()
+            warning = stripped.startswith("WARNING:")
+            continuation = self.warning_lines and line != stripped and bool(stripped)
+            detail = self.messages and stripped.startswith((
+                "[info]", "[download] Destination:", "[ExtractAudio]", "[Fixup",
+            )) and not any(term in stripped.casefold() for term in ("error", "failed", "timed out"))
+            if warning:
+                self.warning_lines = 3
+            elif continuation:
                 self.warning_lines -= 1
 
-            if warning: self.warning_lines = 3
-            self.close()
-
-            if line: print("\n".join(wrap(line, terminal_width(self.stream))), file=self.stream, flush=True)
+            else:
+                self.warning_lines = 0
+            if warning or continuation or detail:
+                self.notice(line, tone="warning" if warning else None)
             return
         try:
             progress = json.loads(line[len(PREFIX):])
             if not isinstance(progress, dict): raise ValueError
         except ValueError:
-            self.close()
-            print("Download-Fortschritt vorübergehend nicht lesbar.", file=self.stream, flush=True)
+            if not self.invalid_reported:
+                self.invalid_reported = True
+                self.close()
+                write_lines("Download-Fortschritt vorübergehend nicht lesbar.", stream=self.stream, tone="warning")
             return
 
-        downloaded = number(progress.get("downloaded"))
-        total = number(progress.get("total"))
-        finished = progress.get("status") == "finished"
+        self.update(
+            number(progress.get("downloaded")), number(progress.get("total")), number(progress.get("eta")),
+            finished=progress.get("status") == "finished"
+        )
 
+    def notice(self, message, *, tone=None):
+        self.close()
+        write_lines(clean_text(message), stream=self.stream, tone=tone)
+
+    def update(self, downloaded, total, eta=None, *, finished=False):
         self.warning_lines = 0
         if self.finished: return
         self.finished = finished
@@ -84,7 +108,6 @@ class DownloadProgress:
             text += f" | {size}/{total / 1048576:.1f} MiB"
         else: text = f"Download | {size} MiB"  # Unknown totals must not produce a fake percentage.
 
-        eta = number(progress.get("eta"))
         if eta is not None and not finished: text += f" | Rest: {int(eta)} s"
         text = text[:columns]
 
