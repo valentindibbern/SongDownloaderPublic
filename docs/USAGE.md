@@ -15,7 +15,7 @@ This guide covers the current Windows x64 application. Installation targets Wind
 | Source installation | `sd` | Run setup once; its private Python, libraries and media tools are managed for you |
 | Development/source checkout | `.\songdl.cmd` from the project root | Install development prerequisites and run `uv sync --locked`; see [development](DEVELOPMENT.md) |
 
-The standalone ZIP and single-file installer are unsigned [development builds](BUILDING.md). The 0.6.0 source ZIP uses a small starter and a separate private environment. That archive predates the standalone installer, downgrade checks and new cleanup inventories. Use the scripts and guides matching the version you obtained. All three Windows application modes above share installed settings and logs. Checkout mode keeps its own files.
+The 1.1.0 release uses the source setup route. Obtain its checked source ZIP from the release download page. Standalone ZIP and single-file installer packages are unsigned [development builds](BUILDING.md). Use the scripts and guides matching the version you obtained. All three Windows application modes above share installed settings and logs. Checkout mode keeps its own files.
 
 Choose source setup if you have the release archive and want a command available from any directory. Choose the standalone folder to try a checked build without registering a command. Choose offline setup to use that build from any directory. For code changes, use a checkout. Running `sd` inside a checkout can still start an older installed copy.
 
@@ -48,7 +48,7 @@ Commands below use PowerShell. Replace uppercase example IDs, `NAME` and sample 
    powershell -NoProfile -File .\scripts\install-sd.ps1
    ```
 
-3. Read the proposed destinations/downloads and explicitly approve if they are correct. Setup requires an interactive console, internet and at least 2 GB free space. It provisions private uv/Python, locked libraries, yt-dlp/EJS, FFmpeg/FFprobe and Deno; then checks imports and MP3 encoding. Tool sources are in [the notices](../install/NOTICE.md). It does not change machine PATH or weaken execution policy.
+3. Read the proposed destinations/downloads and explicitly approve if they are correct. Setup requires an interactive console, internet and at least 2 GB free space. It reports provisioning, verification and activation as short steps. It provisions private uv/Python, locked libraries, yt-dlp/EJS, FFmpeg/FFprobe and Deno; then checks imports and MP3 encoding. Tool sources are in [the notices](../install/NOTICE.md). It does not change machine PATH or weaken execution policy.
 4. Restart your terminal/host, then run:
 
    ```powershell
@@ -105,6 +105,20 @@ For example, if the displayed `i1` contains the release you want, typing `i1` at
 
 Approval replaces title, artist, album artist, album, date, track and disc tags. Missing values remove old entries in those fields; other tags remain. The MP3 is not transcoded again for tagging. Existing destinations are never overwritten. If publication succeeds but source removal fails, both paths are reported as partial completion: inspect them before retrying. See [failure diagnosis](TROUBLESHOOTING.md).
 
+### Save only the MP3
+
+```powershell
+sd --download-only "https://www.youtube.com/watch?v=VIDEO_ID"
+```
+
+Replace `VIDEO_ID` with the real video ID. The approval screen shows the exact `MP3-Ziel` and confirms that the run ends after saving. Review the source and paths before approving. When the file is ready, `MP3 gespeichert` prints its exact location in the download folder and the command exits with status 0. This run skips audio recognition, catalogue lookup and library filing. Spotify links still require choosing a YouTube source before approving the download.
+
+## Download interruptions
+
+Once you approve a direct YouTube audio download, SongDownloader can retry a broken media connection twice in that run, after waits of one and three seconds. The next request starts at the retained byte count when the server verifies that it is serving the same audio and exact remaining range. This also applies to direct YouTube audio selected through Spotify. Press Ctrl+C to cancel, including during the wait.
+
+A response that cannot verify the continuation leaves the partial file in the approved working folder. A new invocation asks for fresh approval and uses a fresh working folder. See [download recovery](TROUBLESHOOTING.md#resume-an-interrupted-download).
+
 ## Follow one song from link to library
 
 Suppose you want to review a single track before it enters your library. In this example `D:\Music` and `D:\Incoming` are folders you chose. Substitute writable paths and a public video you have permission to download. These flags leave your saved settings unchanged.
@@ -124,7 +138,7 @@ If you only want to keep an MP3 for later manual review, decline the final choic
 
 | On screen | Meaning for your decision |
 | --- | --- |
-| `Download prüfen` · `Arbeitsordner` | Review the media and temporary paths. Approval here permits download and conversion |
+| `Download prüfen` · `Arbeitsordner` | Review the media, full MP3 path and working folder. All temporary files are inside that folder. Approval here permits download and conversion |
 | `Angefordert` · `Tatsächliches Audio` | Spotify request context and the actual YouTube audio can differ |
 | `Songvorschläge` · `Beleg` | Compare proposals and the evidence for each. The source of the tags can differ from the source of the audio |
 | `Hauptempfehlung` · `HAUPT` | The column selected by an affirmative answer. If absent, only a specific selectable key can approve filing |
@@ -174,7 +188,7 @@ No Spotify account, developer app, API key or new configuration is required. Int
 3. Review the separate `Download prüfen` screen, including actual **YouTube** ID/format, quality and exact retained/staging paths. Only j/ja/y/yes approves media writes. A failed/expired chosen source stops without switching to another result; restart to obtain a fresh proposal. Files use `youtube-ID.mp3`, not a Spotify filename.
 4. After conversion, review recognition and the final tag/library preview independently. The Spotify title/link stays visible as request context. There is no `sp` metadata choice and no invented Spotify tags. A conflicting recognized title suppresses the main recommendation; a matching title still does not verify artist, version or master. Existing `s`/`i1`/`yt` selection and unchanged-download rejection apply.
 
-Only direct HTTPS `open.spotify.com/track/<22-character ID>` URLs are accepted; optional `si` tracking is discarded. Localized paths, short links, albums, playlists, episodes, credentials, fragments and other query fields are rejected. Do not add access tokens or cookies to make a failing URL work. HTTP 429/timeouts stop the affected request without automatic retry; wait before another invocation. Help/configuration reads remain offline.
+Only direct HTTPS `open.spotify.com/track/<22-character ID>` URLs are accepted; optional `si` tracking is discarded. Localized paths, short links, albums, playlists, episodes, credentials, fragments and other query fields are rejected. Do not add access tokens or cookies to make a failing URL work. HTTP 429 or timeouts during Spotify title lookup or YouTube source selection stop the affected request; wait before another invocation. An approved direct YouTube media transfer uses the [download retry policy](#download-interruptions). Help/configuration reads remain offline.
 
 Native Spotify-origin source choice, real YouTube download/conversion, actual iTunes proposal selection and exact tag/destination/audio-integrity checks succeeded on 14 December 2026. That check deliberately used recognition-unavailable after a preceding Shazam HTTP 429; no successful acoustic recognition was simulated. Native rejection and unavailable-source checks also passed. The fully live recognition-enabled case and broader live no-result acceptance remain open. This is not catalogue-identity resolution or proof that every public link works.
 
@@ -235,9 +249,26 @@ After approval, filing follows `Album artist or artist/Album/03- Title.mp3`. Kno
 
 That is the default `album` layout. `artist` omits the album directory, and `flat` omits both artist/album directories. Custom templates must contain `{title}` and use the documented placeholders; unavailable optional fields must not leave an empty path component. Choosing a preset suppresses a stored template (and vice versa), with coupled persistent changes shown in the config preview. Existing music is never reorganized; always review the resulting exact target.
 
+When a configuration change affects the layout or template, look for `Beispiel für die neue Ablage` in the preview. It uses fictional song metadata and the resulting output folder. For a real song, review the exact destination in the metadata proposal before selecting it.
+
 For a full offline reference, use `sd --manual`, `sd help config`, `sd help audio`, `sd help paths`, `sd help sources` or `sd help diagnostics`; `sd --examples` shows short recipes. Help/version/examples work even with broken local configuration and create no application logs. The terminal help is German; the [written reference](cli-reference.md) is English.
 
 ## Update or uninstall
+
+Use these commands from an interactive terminal with the registered `sd` command:
+
+```powershell
+sd -v
+sd --update
+sd --uninstall
+```
+
+- `sd --update` compares the installed version with the newest stable release in [SongDownloaderPublic](https://github.com/valentindibbern/SongDownloaderPublic/releases). It previews the matching package and temporary location before download. The verified setup then previews activation and asks for its own confirmation. Settings, music and recovery copies survive an update. A missing release or package leaves the installation in place. Use `sd --update PACKAGE` with a verified, correctly named release asset and its trusted SHA-256 when downloading separately.
+- `sd --uninstall` opens a review of owned files and PATH changes. Approval removes the default settings and their recognized backups, logs, installed and retired copies, and inventoried private tools, runtimes and caches. Audio, external settings, shared tools, unidentified files and shell history are retained. Review retained paths reported at the end. Older installations may have private data without an ownership inventory.
+- Both actions first ask permission to stage a helper. Once it starts, the original `sd` command returns status `3` for handoff. Continue in the separate maintenance console for the final outcome. Windows releases the installed executable only after the original command exits. Press Enter at a confirmation prompt to decline. When finished, close the maintenance console and restart the terminal host if PATH changed.
+- Use a checked `.\NAME-Setup.exe --uninstall-all` from outside the installation for full-removal recovery if `sd` is already gone. The older manual setup actions below also remain available.
+
+### Maintain an installation manually
 
 Close the application and managed tools first. The setup routes share a command location. Switching requires separately reviewing and uninstalling the current route first. Keep its verified installer and your settings. Neither route automatically migrates a source installation.
 

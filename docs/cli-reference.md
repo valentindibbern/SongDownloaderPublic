@@ -14,12 +14,20 @@ sd [--config FILE] config set KEY VALUE
 sd [--config FILE] config reset KEY
 sd [--config FILE] config import SOURCE_FILE
 sd help [config|audio|paths|sources|diagnostics]
-sd --help | --version | --manual | --examples
+sd --help | -v | --version | --manual | --examples
+sd --update [PACKAGE]
+sd --uninstall
 ```
 
 `--config` must be first, before the command, other flags and URL; `--config=FILE` is also accepted. Other download options can be before or after the URL. Keep URLs and templates quoted. Use `--` before a positional value beginning with a dash (for example `config set output -- -folder`), or the `--flag=VALUE` form for an option value. Abbreviated/unknown flags and incompatible command/flag combinations are rejected. `--layout` and `--path-template` cannot be combined in one invocation. `--manual`/`--examples` do not accept a URL or download overrides.
 
-`--help` gives syntax, flags and defaults. `--manual` gives the complete terminal reference, `help TOPIC` one section and `--examples` short recipes. These informational commands work with missing/broken configuration, without media tools, network or application logs. An initial uv environment setup can still need internet. See [recipes](cli-examples.md), [usage](USAGE.md) and [diagnosis](TROUBLESHOOTING.md).
+`--help` shows a short usage summary with `[url]` first, then a table with short name, long name, value and description. A narrow terminal stacks the description below each option. On supported terminals short flags are green, long flags turquoise and user-supplied values yellow. Set `NO_COLOR` to use plain text. Pipes receive plain text automatically.
+
+Square brackets show an optional group or value in the usage summary, such as `[-h | --help]` or `[--config DATEI]`. An ellipsis inside brackets indicates a variable-length list. Braces show a fixed choice such as `{album,artist,flat}` or related values such as `{KEY WERT}`. Enter the values using the ordinary command syntax shown above.
+
+`--manual` gives the complete terminal reference, `help TOPIC` one section and `--examples` short recipes. These informational commands work with missing/broken configuration, without media tools, network or application logs. An initial uv environment setup can still need internet. See [recipes](cli-examples.md), [usage](USAGE.md) and [diagnosis](TROUBLESHOOTING.md).
+
+`--verbose` shows the selected audio format ID, filenames relative to the displayed working folder and selected sanitized tool messages during download and conversion. It applies to URL runs and can be combined with `--download-only` and `--debug`. Only `--debug` creates persistent application logs. Set `NO_COLOR` to use plain text in a terminal. Redirected output is also plain text.
 
 ### Which executable accepts which arguments?
 
@@ -32,6 +40,9 @@ sd --help | --version | --manual | --examples
 | `.\NAME-Setup.exe --verify` | Offline installer only. Validates the embedded copy |
 | `.\NAME-Setup.exe` | Install or update that standalone build after review |
 | `.\NAME-Setup.exe --uninstall` or `.\NAME-Setup.exe --cleanup` | Separate operations on the active installation or eligible inactive files |
+| `sd -v`, `sd --version` | Show the installed version offline |
+| `sd --update [PACKAGE]` | Check the newest stable public release or verify a named local release package before starting an installed update |
+| `sd --uninstall`, `.\NAME-Setup.exe --uninstall-all` | Review complete removal of owned files and default settings for the current user |
 
 Replace `NAME` with the build name. Use one installer action at a time. The source setup uses [PowerShell scripts](USAGE.md#source-maintenance). A launcher named `sd.exe` from source setup does not contain the standalone self-test.
 
@@ -98,7 +109,7 @@ An empty setting and a missing setting can lead to the same effective folder. `c
 
 ## Read settings without media work
 
-`config show` prints the exact selected file, whether it exists, effective values and origins. `config get KEY` prints one effective public value (`tools` can be read as a JSON object). `config show --json` prints only one JSON object to stdout, with these stable top-level keys:
+`config show` prints the selected file and whether it exists, then shows effective folders, quality and layout before the tools. The downloads line says whether the path follows `output` or was set independently. `config get KEY` prints one effective public value (`tools` can be read as a JSON object). `config show --json` prints only one JSON object to stdout, with these stable top-level keys:
 
 ```json
 {
@@ -115,7 +126,7 @@ Angle-bracket values above are explanatory placeholders. Read origins are `defau
 
 `config set KEY VALUE` and `config reset KEY` first show stored old/new values, effective consequences (including an inherited downloads path), the exact destination, any required config-parent creation, work file and backup. JSON formatting may change. Only explicit `j`/`ja`/`y`/`yes` in a real terminal approves a write. Enter, rejection, EOF or redirected input leaves the file unchanged; no-op changes return 0 without writing or asking.
 
-Set can create the explicitly selected new configuration and its parent after approval; it never falls back to another file. Show/get/reset and download mode reject an explicitly missing file. Reset removes only the named override and shows its fallback. Saving a preset removes a stored custom template; saving a template sets `layout` to `custom`. Resetting the template also removes the automatic `custom` selector. These coupled changes are included in the preview.
+Set can create the explicitly selected new configuration and its parent after approval; it never falls back to another file. Show/get/reset and download mode reject an explicitly missing file. Reset removes only the named override and shows its fallback. Saving a preset removes a stored custom template; saving a template sets `layout` to `custom`. Resetting the template also removes the automatic `custom` selector. The preview includes these coupled changes and renders a path under the effective output folder using fictional song metadata. Actual paths are reviewed during filing.
 
 The full resulting configuration is validated before writing. Malformed existing JSON is not repaired automatically; unrelated fields remain. Writes through linked configuration files/parents are rejected. An exclusive work file is created beside the selected target and flushed; an existing original is retained byte-for-byte in an exclusively created `.songdl-config-backup-<id>.json`. Publication atomically replaces only the approved config. Backups are not overwritten or automatically deleted. No audio/download folder, tool installation, media move or migration is part of this operation.
 
@@ -196,15 +207,20 @@ The selected column supplies all seven fields. Missing values remove the corresp
 
 ## Status and scope
 
+Use `--download-only` with a URL to stop after the approved MP3 is saved in the effective download folder. The program prints `MP3 gespeichert` and the exact path. This per-run flag skips post-download audio recognition, catalogue lookup, tagging and filing. For Spotify links, the initial title lookup and explicit YouTube source choice still apply.
+
 Read `$LASTEXITCODE` in PowerShell or `echo %ERRORLEVEL%` in cmd immediately after the command. These codes apply to the application. A failing shell, uv bootstrap or setup script can report its own status.
+
+The approval includes up to two automatic retries for interrupted direct HTTP(S) YouTube audio, with waits of one and three seconds. Retries apply during the same run and append only a verified remaining byte range. See [download recovery](TROUBLESHOOTING.md#resume-an-interrupted-download) for the conditions and retained files.
 
 | Status | URL invocation | Other application commands |
 | --- | --- | --- |
-| `0` | Approved filing completed | Information displayed, read succeeded, approved change saved or nothing changed |
+| `0` | Approved filing completed or MP3 saved in download-only mode | Information displayed, read succeeded, approved change saved or nothing changed |
 | `1` | Rejection, unsupported URL, no usable selection, runtime error or partial completion | Rejected or noninteractive write, or I/O failure |
 | `2` | Argument or configuration validation error | Invalid command, key, value or configuration |
+| `3` | | Maintenance handed off. Check the separate console for the final result |
 | `130` | Interrupted with Ctrl+C | Interrupted operation |
 
 Keep the last message together with the code. In particular, `1` can describe no media, a successfully retained download or a saved target with the source still present. [Check the files](TROUBLESHOOTING.md#find-the-result-of-a-run) before any retry.
 
-Public single YouTube videos and experimental direct SoundCloud tracks use the same invocation and two separate approvals: source/format/download paths first, then metadata/library destination. SoundCloud does not require Deno and offers `sc` for its structured proposal. See [supported SoundCloud URL forms, preview/access limits and retained staging files](USAGE.md#experimental-soundcloud-single-tracks). Spotify track URLs additionally support an experimental account/key-free public-title search: explicitly choose a `v1`–`v5` YouTube source, approve download paths, then separately approve final metadata/filing. No Spotify tags or artist/release/duration resolution is provided; see [Spotify URL forms, search limits and recovery](USAGE.md#experimental-spotify-title-to-youtube-workflow). The obsolete Picard backend/plugin has been removed. Unknown legacy settings are preserved generically, without discovery/execution or an automatic migration. Standalone builds include the same workflow. See [Windows build checks](BUILDING.md) for the separate offline checks and pending fresh-system acceptance. Recognition retains its [existing limits](USAGE.md#interpret-recognition-limits).
+Public single YouTube videos and experimental direct SoundCloud tracks use the same invocation. The normal filing workflow has two separate approvals: source/format/download paths first, then metadata/library destination. SoundCloud does not require Deno and offers `sc` for its structured proposal. See [supported SoundCloud URL forms, preview/access limits and retained staging files](USAGE.md#experimental-soundcloud-single-tracks). Spotify track URLs additionally support an experimental account/key-free public-title search: explicitly choose a `v1`–`v5` YouTube source, approve download paths, then separately approve final metadata/filing when using the normal workflow. No Spotify tags or artist/release/duration resolution is provided; see [Spotify URL forms, search limits and recovery](USAGE.md#experimental-spotify-title-to-youtube-workflow). The obsolete Picard backend/plugin has been removed. Unknown legacy settings are preserved generically, without discovery/execution or an automatic migration. Standalone builds include the same workflow. See [Windows build checks](BUILDING.md) for the separate offline checks and pending fresh-system acceptance. Recognition retains its [existing limits](USAGE.md#interpret-recognition-limits).

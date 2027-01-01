@@ -146,14 +146,19 @@ class ConsentAndFailureTests(unittest.TestCase):
 
     def test_preview_discloses_exact_paths_and_unknowns_without_signed_media_url(self):
         plan = plan_download(replace(self.source, item=replace(self.source.item, duration=None)), self.cfg)
-        with redirect_stdout(io.StringIO()) as output:
-            show_download(plan)
-        text = output.getvalue().replace('\n', '')
-        for path in (plan.target, plan.stage, plan.raw, plan.converted):
-            self.assertIn(str(path), text)
-        self.assertIn('nicht angegeben', text)
-        self.assertIn('Vollständigkeit nicht unabhängig', text)
-        self.assertNotIn('secret', text)
+        for verbose in (False, True):
+            with self.subTest(verbose=verbose), redirect_stdout(io.StringIO()) as output:
+                show_download(plan, verbose=verbose)
+                text = output.getvalue()
+                self.assertIn(str(plan.target), text)
+                self.assertEqual(text.count(str(plan.stage)), 1)
+                for filename in (plan.raw.name, f'{plan.raw.name}.part', f'{plan.raw.name}.part-Frag<N>',
+                                 f'{plan.raw.name}.ytdl', f'audio.temp.{plan.source.audio.ext}',
+                                 plan.converted.name, 'audio.temp.mp3', 'result.json'):
+                    self.assertEqual(filename in text, verbose, filename)
+                self.assertIn('nicht angegeben', text)
+                self.assertIn('Vollständigkeit nicht unabhängig', text)
+                self.assertNotIn('secret', text)
         self.assertFalse(plan.root.exists())
 
     def test_collision_and_post_preview_link_never_overwrite(self):
@@ -270,6 +275,39 @@ class OfflineAudioTests(unittest.TestCase):
         self.assertEqual(str(ID3(target)['TIT2']), 'Track')
         self.assertIn(str(target), text)
         self.assertEqual(len(list(self.cfg['downloads'].glob('*.mp3'))), 1)
+
+    def test_download_only_asks_once_and_keeps_playable_mp3(self):
+        with patch('songdownloader.cli.load_settings', return_value=self.cfg), \
+             patch('songdownloader.media.probe', return_value=self.source), \
+             patch('songdownloader.cli.interactive_terminal', return_value=True), \
+             patch('songdownloader.recognition.identify', side_effect=AssertionError('recognition')), \
+             patch('songdownloader.metadata.itunes_proposals', side_effect=AssertionError('catalogue')), \
+             patch('songdownloader.library.save_confirmed', side_effect=AssertionError('filing')):
+            args = ['--download-only', SOUNDCLOUD_URL]
+            with patch('builtins.input', return_value=''), redirect_stdout(io.StringIO()):
+                self.assertEqual(main(args), 1)
+            self.assertFalse(self.cfg['downloads'].exists())
+            with patch('builtins.input', return_value='j'), \
+                 patch('songdownloader.media.execute_download', side_effect=ScriptError('fixture conversion failed')), \
+                 redirect_stdout(io.StringIO()) as failed_output, redirect_stderr(io.StringIO()) as failed_error:
+                self.assertEqual(main(args), 1)
+            self.assertNotIn('MP3 gespeichert', failed_output.getvalue())
+            self.assertIn('fixture conversion failed', failed_error.getvalue())
+            with patch('builtins.input', side_effect=['j']) as prompt, redirect_stdout(io.StringIO()) as output, \
+                 patch('songdownloader.cli.Diagnostics', side_effect=AssertionError('logs')):
+                self.assertEqual(main(['--verbose', *args]), 0)
+            prompt.assert_called_once()
+
+        (audio,) = self.cfg['downloads'].iterdir()
+        self.assertGreater(MP3(audio).info.length, 2.9)
+        self.assertFalse(self.cfg['output'].exists())
+        text = output.getvalue().replace('\n', '')
+        self.assertIn(f'MP3-Ziel: {audio}', text)
+        self.assertIn('Nach dem Speichern endet der Lauf', text)
+        self.assertNotIn('Tags und Bibliotheksziel', text)
+        self.assertIn(f'MP3 gespeichert: {audio}', text)
+        self.assertIn('Audioformat:', text)
+        self.assertIn('In MP3 konvertieren', text)
 
     def test_late_publication_failure_retains_full_source_without_overwriting(self):
         plan = plan_download(self.source, self.cfg)

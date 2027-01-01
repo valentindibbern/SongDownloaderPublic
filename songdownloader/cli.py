@@ -13,6 +13,7 @@ from .installation import installation
 from .helptext import EXAMPLES, manual
 from .media import download, DownloadRejected
 from .sources import source_item, required_tools
+from .terminal import write_lines
 from .tools import ScriptError
 
 
@@ -55,6 +56,10 @@ def main(argv=None) -> int:
 
     args = parse_invocation(argv)
 
+    if args.mode in ("update", "uninstall"):
+        from .installed_maintenance import start
+        return start(args.mode, getattr(args, "package", None))
+
     if args.mode in ("manual", "examples", "help"):
         print(EXAMPLES if args.mode == "examples" else manual(getattr(args, "topic", None)))
         return 0
@@ -64,11 +69,11 @@ def main(argv=None) -> int:
             return config_command(args, args.config, interactive_terminal)
 
         except KeyboardInterrupt as exc:
-            print(f"Konfiguration abgebrochen. {exc}", file=sys.stderr)
+            write_lines("Konfiguration abgebrochen.", *str(exc).splitlines(), stream=sys.stderr, tone="warning")
             return 130
 
         except (ValueError, OSError) as exc:
-            print(f"Konfiguration fehlgeschlagen: {exc}", file=sys.stderr)
+            write_lines("Konfiguration fehlgeschlagen.", *str(exc).splitlines(), stream=sys.stderr, tone="error")
             return 2 if isinstance(exc, ValueError) else 1
 
     audio = None
@@ -96,14 +101,15 @@ def main(argv=None) -> int:
             outcome = "noninteractive"
             raise ValueError("Ein interaktives Terminal zur Bestätigung ist erforderlich; keine Eingabe per Pipe.")
 
-        try:
-            from .recognition import identify
-            from .models import SourceResult
-            from .metadata import itunes_proposals, source_proposal
-            from .selection import prepare_choices, preview, select
-            from .library import save_confirmed
+        if not args.download_only:
+            try:
+                from .recognition import identify
+                from .models import SourceResult
+                from .metadata import itunes_proposals, source_proposal
+                from .selection import prepare_choices, preview, select
+                from .library import save_confirmed
 
-        except ImportError as exc: raise ScriptError("Python-Abhängigkeiten fehlen. Bitte im Projektordner uv sync --locked ausführen.") from exc
+            except ImportError as exc: raise ScriptError("Python-Abhängigkeiten fehlen. Bitte im Projektordner uv sync --locked ausführen.") from exc
 
         step = "Einstellungen"
 
@@ -124,6 +130,7 @@ def main(argv=None) -> int:
             downloads=cfg["downloads"],
             tools=cfg["tools"],
             audio_quality=cfg.get("audio_quality", "0"),
+            download_only=args.download_only,
             layout=cfg.get("layout", "album"),
             path_template=cfg.get("path_template", "")
         )
@@ -135,6 +142,7 @@ def main(argv=None) -> int:
             from .spotify import resolve_title, find_choices, select_audio
             step = "Spotify-Titelvorschau"
             diag.event("app", "phase", step=step)
+            write_lines("Audioquelle für Spotify-Titel suchen", tone="phase")
             hint = resolve_title(requested, **options)
             step = "YouTube-Quellenwahl"
             diag.event("app", "phase", step=step)
@@ -145,19 +153,20 @@ def main(argv=None) -> int:
         step = "Download / MP3-Konvertierung"
         diag.event("app", "phase", step=step)
 
-        if diag.enabled: print(f"[1/3] Audio herunterladen und in MP3 konvertieren (Qualität {cfg.get('audio_quality', '0')}) …", flush=True)
-
         video = {}
-        audio = download(url, cfg, video, **options,
+        audio = download(url, cfg, video, download_only=args.download_only, verbose=args.verbose, **options,
                          **({"selected_source": selected_audio} if selected_audio is not None else {}))
+        if args.download_only:
+            write_lines(f"MP3 gespeichert: {audio}", tone="success")
+            outcome, code = "download_only_saved", 0
+            return 0
+
         if hint:
             video.update(requested_spotify=hint.canonical_url, requested_title=hint.title)
-        if diag.enabled: print(f"MP3 vorhanden: {audio}", flush=True)
-
         step = "Audioerkennung"
         diag.event("app", "phase", step=step)
 
-        if diag.enabled: print("[2/3] Song mit Shazam erkennen …", flush=True)
+        write_lines("Song erkennen und Metadaten vergleichen", tone="phase")
 
         try:
             shazam = identify(audio, cfg["tools"]["ffmpeg"], **options)
@@ -191,28 +200,30 @@ def main(argv=None) -> int:
 
         if selected is None:
             outcome, code = decision, 1
+            write_lines(f"MP3 bleibt erhalten: {audio}", tone="warning")
             return 1
 
         step = "Tags / Ablage"
         diag.event("app", "phase", step=step)
         save_confirmed(audio, selected.target, selected.metadata, **options)
+        write_lines(f"In der Bibliothek gespeichert: {selected.target}", tone="success")
         outcome, code = "identified_and_saved", 0
         return 0
 
     except DownloadRejected as exc:
         outcome, code = "download_rejected", 1
-        print(str(exc))
+        write_lines(str(exc), tone="warning")
 
     except KeyboardInterrupt as exc:
         outcome = "interrupted"
         diag.event("app", "interrupted", step=step, source=audio)
-        print(f"\nAbgebrochen bei: {step}.", file=sys.stderr)
-        if str(exc): print(str(exc), file=sys.stderr)
+        write_lines(f"Abgebrochen bei: {step}.", *str(exc).splitlines(), stream=sys.stderr, tone="warning")
         code = 130
 
     except (OSError, ValueError, ScriptError) as exc:
         diag.error("app", "failed", exc, step=step, source=audio)
-        print(f"Fehler bei {step}: {exc}", file=sys.stderr)
+        write_lines(f"Fehler bei {step}", *("  " + line for line in str(exc).splitlines()),
+                    stream=sys.stderr, tone="error")
         code = 2 if step == "Einstellungen" and isinstance(exc, ValueError) else 1
     except Exception as exc:
         diag.error("app", "unexpected_failure", exc, step=step, source=audio)
@@ -220,5 +231,6 @@ def main(argv=None) -> int:
     finally:
         if diag.enabled: diag.finish(outcome, code, step=step, source=audio, source_exists=file_exists(audio))
 
-    if audio is not None and Path(audio).is_file(): print(f"MP3 bleibt erhalten: {audio}", file=sys.stderr)
+    if audio is not None and Path(audio).is_file():
+        write_lines(f"MP3 bleibt erhalten: {audio}", stream=sys.stderr)
     return code

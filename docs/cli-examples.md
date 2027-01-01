@@ -38,7 +38,9 @@ sd config show --json
 sd config get audio_quality
 ```
 
-These commands are non-writing and do not require a URL or media tools. The [reference](cli-reference.md) describes the JSON schema, all topics and settings.
+In `sd --help`, look for the option in the `Lang` column and any value it takes in `Wert`. For example, `[PAKET]` is optional for `--update`, and `{album,artist,flat}` means to choose one value for `--layout`. The [reference](cli-reference.md) explains the notation and lists the flags and settings.
+
+These inspection commands are non-writing and do not require a URL or media tools.
 
 ## Read settings in PowerShell
 
@@ -71,6 +73,10 @@ sd "https://www.youtube.com/watch?v=VIDEO_ID" --path-template "{albumartist}/{al
 ```
 
 Each line is an alternative invocation, not a batch to run on the same video. The default remains MP3 VBR quality 0 and album hierarchy. Overrides are not saved. After downloading, inspect metadata, warnings and the exact paths; a source key approves that proposal immediately. Enter/`n` retains the unchanged download. Bitrate requests cannot improve the source; templates do not invent missing metadata.
+
+If you only need the MP3 for one run, use `sd --download-only "https://www.youtube.com/watch?v=VIDEO_ID"`. Approve the displayed download path and look for `MP3 gespeichert` when it finishes. [Download-only workflow](USAGE.md#save-only-the-mp3).
+
+To see format, temporary filenames and conversion details during that run, use `sd --download-only --verbose "https://www.youtube.com/watch?v=VIDEO_ID"`.
 
 ## Keep incoming audio separate
 

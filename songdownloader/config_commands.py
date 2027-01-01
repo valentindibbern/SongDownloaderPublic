@@ -8,8 +8,11 @@ import stat
 import uuid
 
 from .config import read_values, settings_report
+from .filing import component, relative_path
 from .installation import configuration_path
+from .models import Metadata
 from .settings import BY_KEY, path_value, quality, tool_value, validate_values
+from .terminal import write_lines
 
 
 def selected_path(path=None): return Path(os.path.abspath(Path(path or configuration_path()).expanduser()))
@@ -139,31 +142,55 @@ def public_value(report, key):
 
 
 def show_report(report):
-    print(f"Konfigurationsdatei: {report['config_path']} ({'vorhanden' if report['exists'] else 'fehlt; Standardwerte'})")
-    for key in BY_KEY: print(f"{key}: {public_value(report, key)} [{report['origins'][key]}]")
+    write_lines("Konfiguration", f"  Konfigurationsdatei: {report['config_path']} "
+                f"({'vorhanden' if report['exists'] else 'fehlt; Standardwerte'})", tone="phase")
+    origins = report["origins"]
+    for key in ("output", "downloads", "audio_quality", "layout", "path_template"):
+        value = public_value(report, key) or "(keine eigene Vorlage)"
+        origin = origins[key]
+        if key == "downloads":
+            origin = "aus output abgeleitet" if origin == "default" else "separat eingestellt"
+        print(f"{key}: {value} [{origin}]")
+
+    print()
+    write_lines("Werkzeuge", tone="phase")
+    for key in BY_KEY:
+        if key.startswith("tools."):
+            print(f"{key}: {public_value(report, key)} [{origins[key]}]")
 
 
 def show_change(change):
     def display(value): return "nicht gesetzt" if value is None else json.dumps(value, ensure_ascii=False)
 
+    write_lines("Änderungen prüfen", f"Konfiguration schreiben: {change.path}", tone="phase")
     if change.source is not None:
-        print(f"Importquelle (bleibt unverändert): {change.source}")
-        print("Nur bekannte öffentliche Quellwerte übernehmen; unbekannte/private Quellfelder auslassen. Bestehende unbekannte Zielwerte bleiben erhalten.")
-    print(f"Konfiguration schreiben: {change.path}")
-    for key, old, new in change.stored_changes: print(f"Speicherwert {key}: {display(old)} -> {display(new)}")
+        write_lines(f"Importquelle (bleibt unverändert): {change.source}",
+                    "Öffentliche Quellwerte übernehmen. Unbekannte Zielwerte bleiben erhalten.")
+    for key, old, new in change.stored_changes:
+        write_lines(f"Speicherwert {key}: {display(old)} -> {display(new)}")
 
     for key in BY_KEY:
         old, new = public_value(change.before, key), public_value(change.after, key)
         if old != new or change.before["origins"][key] != change.after["origins"][key]:
-            print(f"{key}: {old!r} -> {new!r} [{change.after['origins'][key]}]")
+            write_lines(f"{key}: {old!r} -> {new!r} [{change.after['origins'][key]}]")
+
+    if any(key in ("layout", "path_template") for key, _, _ in change.stored_changes):
+        values = change.after["values"]
+        example = Metadata(title="Beispieltitel", artist="Künstler", albumartist="Albumkünstler",
+                           album="Album", track=3, disc=2, date="2024")
+        try:
+            relative = relative_path(example, values["layout"], values["path_template"], component)
+        except ValueError as exc:
+            print(f"Beispiel für die neue Ablage: {exc}")
+        else:
+            write_lines(f"Beispiel für die neue Ablage (fiktiver Titel): {Path(values['output']) / relative}")
 
     if not change.path.parent.exists():
-        print(f"Konfigurationsordner einschließlich fehlender Eltern anlegen: {change.path.parent}")
+        write_lines(f"Konfigurationsordner einschließlich fehlender Eltern anlegen: {change.path.parent}")
 
-    if change.backup: print(f"Bisherige Datei unverändert sichern: {change.backup}")
+    if change.backup: write_lines(f"Bisherige Datei unverändert sichern: {change.backup}")
 
-    print(f"Arbeitskopie: {change.work}")
-    print("Nur diese Einstellungen ändern; JSON-Formatierung kann sich ändern. Keine Mediendateien verschieben.")
+    write_lines(f"Arbeitskopie: {change.work}", "JSON-Formatierung kann sich ändern. Mediendateien bleiben am gleichen Ort.")
 
 
 def write_exclusive(path, data, mode=0o600):
@@ -252,5 +279,5 @@ def config_command(args, path, interactive):
         return 1
 
     publish_change(change)
-    print(f"Konfiguration gespeichert: {change.path}")
+    write_lines(f"Konfiguration gespeichert: {change.path}", tone="success")
     return 0

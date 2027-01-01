@@ -5,7 +5,7 @@ import sys
 from .diagnostics import DISABLED
 from .library import count, target_path
 from .tools import ScriptError
-from .terminal import columns, display, terminal_width, wrap
+from .terminal import columns, display, terminal_width, wrap, write_lines
 
 
 def prepare_choices(sources, output, audio, *, layout="album", path_template=""):
@@ -49,22 +49,24 @@ def table(headers, rows, width):
     widths = [label_width] + [cell_width] * len(headers)
     border = "+" + "+".join("-" * (w + 2) for w in widths) + "+"
     lines = [border]
-    for values in [("Feld", *headers), *rows]:
+    for row_index, values in enumerate([("Feld", *headers), *rows]):
         parts = [wrap(value, w) for value, w in zip(values, widths)]
         for index in range(max(map(len, parts))):
             cells = [part[index] if index < len(part) else "" for part in parts]
             lines.append("| " + " | ".join(cell + " " * (w - columns(cell)) for cell, w in zip(cells, widths)) + " |")
-        lines.append(border)
+        if row_index in (0, len(rows)):
+            lines.append(border)
     return lines
 
 
 def preview(audio, choices, main, reason, sources, video, *, stream=None):
     stream = stream or sys.stdout
     width = terminal_width(stream)
-    lines = ["", "Songvorschläge"]
+    print(file=stream)
+    write_lines("Songvorschläge", stream=stream, tone="phase")
+    lines = []
     if video.get("requested_spotify"):
-        lines.extend(wrap(f"Angefordert: Spotify-Titelvorschau {video.get('requested_title')}; {video['requested_spotify']}", width))
-        lines.extend(wrap("Tatsächliches Audio: YouTube; Spotify-Vorschau genehmigt weder Tags noch Bibliotheksablage.", width))
+        lines.extend(wrap(f"Spotify-Titelvorlage: {video.get('requested_title')}; {video['requested_spotify']}", width))
 
     statuses = {
         "results": "Vorschläge",
@@ -75,11 +77,13 @@ def preview(audio, choices, main, reason, sources, video, *, stream=None):
         "incomplete": "unvollständig",
         "conflict": "Widerspruch"
     }
-    for source in sources: lines.extend(wrap(f"{source.source} [{statuses[source.status]}]: {source.detail}", width))
+    for source in sources:
+        lines.extend(wrap(f"{source.source} [{statuses[source.status]}]: {source.detail}", width))
     context_labels = ("Track", "Uploader") if video.get("provider") == "SoundCloud" else ("Video", "Kanal")
 
-    for label, value in ((context_labels[0], video.get("title")), (context_labels[1], video.get("channel")), ("Quelle", audio)):
-        lines.extend(wrap(f"{label}: {display(value)}", width))
+    lines.extend(wrap(f"{context_labels[0]}: {display(video.get('title'))} | "
+                      f"{context_labels[1]}: {display(video.get('channel'))}", width))
+    lines.extend(wrap(f"Quelle: {display(audio)}", width))
 
     lines.extend(wrap(f"Hauptempfehlung: [{main}] {reason}" if main else reason, width))
 
@@ -120,18 +124,7 @@ def preview(audio, choices, main, reason, sources, video, *, stream=None):
             width
         )
     )
-    lines.extend(
-        wrap(
-            "n / Enter / EOF: keine Tags oder Ablage; unveränderte MP3 bleibt an der oben gezeigten Quelle.",
-            width
-        )
-    )
-    lines.extend(
-        wrap(
-            "y / yes / j / ja = Hauptempfehlung; Quellen mit ihrem angezeigten Schlüssel wählen.",
-            width
-        )
-    )
+    lines.extend(wrap("Schlüssel wählen | j/y: Hauptempfehlung | n/Enter/EOF: unveränderte MP3 behalten.", width))
     stream.write("\n".join(lines) + "\n")
     stream.flush()
 
@@ -172,8 +165,9 @@ def select(choices, main, *, diagnostics=None):
             return candidate, "confirmed"
         diag.event("metadata", "invalid_input")
         if answer in {"y", "yes", "j", "ja"} and main is None:
-            print("Keine Hauptempfehlung vorhanden; y schreibt nichts.")
+            write_lines("Keine Hauptempfehlung vorhanden; y schreibt nichts.", tone="warning")
         elif answer in {"s", "i", "yt", "sc"} and answer not in by_key:
             alternatives = [c.key for c in choices if c.key.startswith(answer) and c.selectable]
             if alternatives: print("Mehrere Vorschläge: " + " / ".join(alternatives))
-        print("Keine eindeutige verfügbare Auswahl. Angezeigten Schlüssel wählen oder n zum Behalten.")
+        write_lines("Keine eindeutige verfügbare Auswahl. Angezeigten Schlüssel wählen oder n zum Behalten.",
+                    tone="warning")

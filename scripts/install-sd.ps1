@@ -1,7 +1,15 @@
 # Run with Windows PowerShell 5.1. No administrator access or Python required.
 [CmdletBinding()]
-param()
+param([string]$ExpectedActiveDigest)
 $ErrorActionPreference = 'Stop'
+$slot = $null
+$prior = $null
+function Show-SetupHeading([string]$Text, [ConsoleColor]$Color = 'Cyan') {
+    if (![Console]::IsOutputRedirected -and ![Environment]::GetEnvironmentVariables().Contains('NO_COLOR') -and $env:TERM -ne 'dumb') {
+        Write-Host '> ' -NoNewline -ForegroundColor $Color
+    }
+    Write-Host $Text
+}
 $created = $false
 $lock = [Threading.Mutex]::new($false, 'Local\SongDownloader-Maintenance', [ref]$created)
 try {
@@ -42,31 +50,53 @@ try {
         return [version]$Matches[1]
     }
     $incoming = Read-ProjectVersion $source
-    Write-Host "Source setup version: $incoming"
     $pointer = Join-Path $root 'active.txt'
+    if ($ExpectedActiveDigest -and (!(Test-Path -LiteralPath $pointer -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $pointer -Algorithm SHA256).Hash -ne $ExpectedActiveDigest)) {
+        throw 'Active source installation changed after update review.'
+    }
     if (Test-Path -LiteralPath $pointer) {
         $prior = [IO.Path]::GetFullPath((Get-Content -LiteralPath $pointer -Raw -Encoding UTF8).Trim())
         if ((Split-Path -Parent $prior) -ne (Join-Path $root 'versions')) { throw 'Invalid prior installation path.' }
         $current = Read-ProjectVersion (Join-Path $prior 'app')
-        Write-Host "Current version: $current. Retain previous installation at $prior"
         if ($incoming -lt $current) { throw 'Downgrade refused. Use a current source archive.' }
     }
-    Write-Host "Application, managed Python/tools, cache and diagnostics: $root"
-    Write-Host "New version directory: $slot"
-    Write-Host "Settings (preserved on update/uninstall): $config/songdl.local.json"
-    Write-Host "Launcher: $bin/sd.exe; add this directory to USER PATH only."
-    Write-Host 'Download pinned uv, Python, locked packages, yt-dlp (bundled EJS), Deno and Gyan FFmpeg (GPL build).'
-    $manifest.tools.PSObject.Properties | ForEach-Object { Write-Host ("  {0} {1}: {2}" -f $_.Name, $_.Value.version, $_.Value.url) }
-    Write-Host 'Allow at least 2 GB free space. Existing configuration is not imported automatically; no music is moved.'
+    if ($prior) {
+        Show-SetupHeading "Update SongDownloader $current -> $incoming"
+        Write-Host "  Retain previous version: $prior"
+    } else {
+        Show-SetupHeading "Install SongDownloader $incoming"
+    }
+    Write-Host "  Runtime, cache and diagnostics root: $root"
+    Write-Host "  New version: $slot"
+    Write-Host "  Launcher: $(Join-Path $bin 'sd.exe')"
+    Write-Host "  Keep or add to user PATH: $bin"
+    Write-Host "  Settings (preserved): $(Join-Path $config 'songdl.local.json')"
+    Write-Host '  Downloads: pinned uv, Python, locked packages, yt-dlp with EJS, Deno and FFmpeg (GPL).'
+    Write-Host '  Requires 2 GB free. Existing settings require separate import. Music stays in place.'
     if ((Read-Host 'Install/update at these exact destinations? [y/N]') -cnotin @('y', 'yes', 'j', 'ja')) { exit 1 }
     $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) })
     if ($running.Count) { throw 'Close SongDownloader and its managed tools before updating.' }
     $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($root))
     if ($drive.AvailableFreeSpace -lt 2GB) { throw 'At least 2 GB free disk space is required.' }
+    Show-SetupHeading 'Prepare the private runtime'
     New-Item -ItemType Directory -Force -Path $root | Out-Null
     $ownerPath = Join-Path $root 'owner.json'
     if (!(Test-Path -LiteralPath $ownerPath)) { '{"owner":"SongDownloader","schema":1}' | Set-Content -LiteralPath $ownerPath -Encoding UTF8 }
     New-Item -ItemType Directory -Path (Join-Path $slot 'tools') -Force | Out-Null
+    # Record which private paths already existed. Only new paths and verified
+    # previously inventoried paths can become eligible for full uninstall.
+    function Get-PrivatePaths([string]$directory) {
+        if (!(Test-Path -LiteralPath $directory)) { return }
+        foreach ($item in Get-ChildItem -LiteralPath $directory -Force) {
+            $item.FullName.Substring($root.Length + 1).Replace('\', '/')
+            if ($item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Get-PrivatePaths $item.FullName
+            }
+        }
+    }
+    $privateBefore = @((Get-PrivatePaths (Join-Path $root 'python')); (Get-PrivatePaths (Join-Path $root 'cache')))
+    ConvertTo-Json -InputObject $privateBefore -Compress | Set-Content -LiteralPath (Join-Path $slot 'private-before.json') -Encoding UTF8
     $uvInfo = $manifest.tools.uv
     $cache = Join-Path $root 'cache/downloads'
     New-Item -ItemType Directory -Path $cache -Force | Out-Null
@@ -97,9 +127,16 @@ try {
     $env:UV_PYTHON_INSTALL_DIR = Join-Path $root 'python'
     $env:UV_CACHE_DIR = Join-Path $root 'cache'
     $pin = (Get-Content -LiteralPath (Join-Path $source '.python-version') -Raw).Trim()
-    & (Join-Path $slot 'tools/uv.exe') run --no-project --no-config --managed-python --python $pin -- python (Join-Path $source 'songdownloader/setup_windows.py') install $root $slot $source $config
-    exit $LASTEXITCODE
+    & (Join-Path $slot 'tools/uv.exe') --quiet run --directory $source --no-project --no-config --managed-python --python $pin -- python -m songdownloader.setup_windows install $root $slot $source $config
+    $status = $LASTEXITCODE
+    if ($status -ne 0) {
+        [Console]::Error.WriteLine("Setup stopped (exit code $status). Check retained files at: $slot")
+        if ($prior) { [Console]::Error.WriteLine("  Previous installation retained: $prior") }
+    }
+    exit $status
 } catch {
-    Write-Error "Setup failed: $_. The previous active installation and source are retained. Any incomplete files under $root are retained for inspection/retry." -ErrorAction Continue
+    [Console]::Error.WriteLine("Setup failed: $_")
+    if ($slot) { [Console]::Error.WriteLine("  Check any incomplete files at: $slot") }
+    if ($prior) { [Console]::Error.WriteLine("  Previous installation retained: $prior") }
     exit 1
 } finally { $lock.Dispose() }

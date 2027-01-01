@@ -17,6 +17,67 @@ from songdownloader.config_commands import propose_change, publish_change, show_
 from songdownloader.settings import BITRATES
 from songdownloader.settings import SETTINGS
 from songdownloader.helptext import manual
+from songdownloader.terminal import columns, strip_escapes
+
+
+class HelpOutputTests(unittest.TestCase):
+    def render(self, *arguments, tty=False, width=80, no_color=False):
+        class Console(io.StringIO):
+            def isatty(self):
+                return tty
+
+        stream = Console()
+        environment = {"TERM": "xterm", **({"NO_COLOR": ""} if no_color else {})}
+        with redirect_stdout(stream), patch.dict(os.environ, environment, clear=True), \
+             patch("songdownloader.terminal.os.name", "posix"), \
+             patch("songdownloader.cli_help.terminal_width", return_value=width):
+            with self.assertRaises(SystemExit) as exited:
+                main([*arguments, "--help"])
+        self.assertEqual(exited.exception.code, 0)
+        return stream.getvalue()
+
+    def test_help_usage_alias_groups_and_option_columns(self):
+        text = self.render()
+        usage = text.splitlines()[0]
+        self.assertTrue(usage.startswith("Aufruf: songdl [url] "))
+        for group in ("[-h | --help]", "[-v | --version]", "[-d | --debug]", "[OPTIONEN]"):
+            self.assertIn(group, usage)
+        self.assertIn("songdl [--config DATEI] config", text)
+        self.assertIn("songdl --update [PAKET] | songdl --uninstall", text)
+        self.assertIn("[--manual | --examples]", text)
+        self.assertIn("[--layout {album,artist,flat} | --path-template VORLAGE]", text)
+        table = text.split("Optionen:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+        headers = table[0]
+        short, long, value, description = (headers.index(name) for name in ("Kurz", "Lang", "Wert", "Beschreibung"))
+        for long_name, expected_short, expected_value in (
+            ("--help", "-h", ""), ("--config", "", "DATEI"), ("--update", "", "[PAKET]"),
+            ("--layout", "", "{album,artist,flat}"),
+        ):
+            (row,) = [line for line in table[1:] if line[long:value].strip() == long_name]
+            self.assertEqual(row[short:long].strip(), expected_short)
+            self.assertEqual(row[value:description].strip(), expected_value)
+            self.assertTrue(row[description:])
+        self.assertIn("{KEY WERT}", self.render("config", "set").splitlines()[0])
+
+    def test_syntax_colors_stay_inside_groups_and_can_be_disabled(self):
+        plain = self.render()
+        colored = self.render(tty=True)
+        self.assertIn("[\x1b[33murl\x1b[39m]", colored)
+        self.assertIn("[\x1b[32m-h\x1b[39m | \x1b[36m--help\x1b[39m]", colored)
+        self.assertIn("[\x1b[36m--config\x1b[39m \x1b[33mDATEI\x1b[39m]", colored)
+        self.assertIn("[\x1b[33mPAKET\x1b[39m]", colored)
+        self.assertEqual(strip_escapes(colored), plain)
+        self.assertEqual(self.render(tty=True, no_color=True), plain)
+        self.assertNotIn("\x1b", plain)
+
+    def test_narrow_help_preserves_fields_and_wraps_within_width(self):
+        for width in (32, 58):
+            with self.subTest(width=width):
+                text = self.render(tty=True, width=width, no_color=True)
+                self.assertIn("--layout", text)
+                self.assertIn("{album,artist,flat}", text)
+                self.assertIn("Konfigurationsdatei zuerst angeben", " ".join(text.split()))
+                self.assertTrue(all(columns(line) <= width for line in text.splitlines()), repr(text))
 
 
 class ConfigCliTests(unittest.TestCase):
@@ -46,6 +107,15 @@ class ConfigCliTests(unittest.TestCase):
     def store(self, values):
         self.path.write_text(json.dumps(values), encoding="utf-8")
 
+    def test_no_arguments_show_short_usage_without_loading_settings(self):
+        with patch("songdownloader.cli.load_settings", side_effect=AssertionError("settings")):
+            code, out, err = self.call([])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn('songdl "URL"', err)
+        self.assertIn("songdl --help", err)
+        self.assertEqual(len(err.splitlines()), 2)
+
     def test_reads_missing_default_without_tools_network_logs_or_directories(self):
         with patch("songdownloader.cli.find_tool", side_effect=AssertionError("tool execution")), \
                 patch("songdownloader.cli.download", side_effect=AssertionError("download")), \
@@ -67,6 +137,17 @@ class ConfigCliTests(unittest.TestCase):
         self.assertEqual(json.loads(text)["origins"]["output"], "config")
         self.assertEqual(self.call(["config", "get", "audio_quality"])[:2], (0, "0\n"))
         self.assertEqual(self.call(["config", "get", "unknown"])[0], 2)
+
+    def test_human_report_distinguishes_inherited_and_independent_downloads(self):
+        code, text, err = self.call(["config", "show"])
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"downloads: {self.root / 'Music/downloads'} [aus output abgeleitet]", text)
+        self.assertLess(text.index("output:"), text.index("audio_quality:"))
+        self.assertLess(text.index("layout:"), text.index("Werkzeuge"))
+        self.store({"output": "library", "downloads": "library/downloads"})
+        code, text, err = self.call(["config", "show"])
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"downloads: {self.root / 'library/downloads'} [separat eingestellt]", text)
 
     def test_installed_defaults_survive_explicit_config_selection(self):
         (self.root / "installation.json").write_text(json.dumps({"tools": {"ffmpeg": "managed-ffmpeg"}}))
@@ -106,6 +187,8 @@ class ConfigCliTests(unittest.TestCase):
             for args in (["--audio-quality", "10", "https://youtu.be/jNQXAC9IVRw"],
                          ["--layout", "flat", "--path-template", "{title}", "https://youtu.be/jNQXAC9IVRw"],
                          ["config", "show", "--output", "other"],
+                         ["config", "show", "--verbose"],
+                         ["--verbose", "--manual"],
                          ["--manual", "https://youtu.be/jNQXAC9IVRw"],
                          ["https://youtu.be/jNQXAC9IVRw", "--config", str(self.path)],
                          ["config", "set", "tools.ffmpeg", "bad\nprogram"]):
@@ -206,10 +289,12 @@ class ConfigCliTests(unittest.TestCase):
         stream = io.StringIO()
         with redirect_stdout(stream): show_change(change)
         self.assertIn("layout", stream.getvalue())
+        self.assertIn(str(self.root / "Music/Albumkünstler/Beispieltitel.mp3"), stream.getvalue())
         publish_change(change)
         self.assertEqual(json.loads(self.path.read_text())["layout"], "custom")
-        code, _, err = self.call(["config", "set", "layout", "artist"], answer="yes", interactive=True)
+        code, text, err = self.call(["config", "set", "layout", "artist"], answer="yes", interactive=True)
         self.assertEqual(code, 0, err)
+        self.assertIn(str(self.root / "Music/Albumkünstler/03- Beispieltitel.mp3"), text)
         self.assertNotIn("path_template", json.loads(self.path.read_text()))
         code, _, err = self.call(["config", "reset", "audio_quality"], answer="yes", interactive=True)
         self.assertEqual(code, 0, err)

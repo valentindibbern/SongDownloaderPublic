@@ -16,7 +16,7 @@ from songdownloader.metadata import Candidate, Metadata, SourceResult
 from songdownloader.tools import ScriptError, run
 from songdownloader.media import download, plan_download, execute_download
 from tests.source_fixtures import checked
-from songdownloader.terminal import terminal_width
+from songdownloader.terminal import strip_escapes, terminal_width, write_lines
 from tests.terminal_console import write_capture
 
 
@@ -25,6 +25,39 @@ def update(**values):
 
 
 class OutputTests(unittest.TestCase):
+    def test_status_accent_keeps_text_legible_and_obeys_no_color(self):
+        class ConsoleStream(io.StringIO):
+            def isatty(self):
+                return True
+
+        for no_color, expected in ((False, True), (True, False)):
+            with self.subTest(no_color=no_color), patch("songdownloader.terminal.os.name", "posix"), \
+                 patch.dict(os.environ, {"TERM": "xterm", **({"NO_COLOR": ""} if no_color else {})}, clear=True):
+                stream = ConsoleStream()
+                write_lines("Fehler", "  Music/音楽.mp3", stream=stream, tone="error")
+                output = stream.getvalue()
+                self.assertEqual("\x1b[31m>\x1b[39m" in output, expected)
+                self.assertIn("Fehler\n  Music/音楽.mp3", strip_escapes(output))
+        stream = io.StringIO()
+        write_lines("Fehler", stream=stream, tone="error")
+        self.assertEqual(stream.getvalue(), "Fehler\n")
+
+    def test_verbose_stream_keeps_selected_detail_and_filters_errors_and_transport(self):
+        stream = io.StringIO()
+        bar = DownloadProgress(stream, interactive=False, messages=True)
+        bar.line(update(downloaded=80))
+        bar.line("[download] Destination: https://media.example/signed?token=private\n")
+        bar.line("[ExtractAudio] Destination: audio.mp3\n")
+        bar.line("[ExtractAudio] routine follow-up\n")
+        bar.line("ERROR: Read timed out.\n")
+        bar.line("routine output\n")
+        output = stream.getvalue()
+        self.assertIn("[ExtractAudio] Destination: audio.mp3", output)
+        self.assertIn("[URL entfernt]", output)
+        self.assertEqual(output.count("In MP3 konvertieren"), 1)
+        for unwanted in ("private", "https://", "Read timed out", "routine output", PREFIX):
+            self.assertNotIn(unwanted, output)
+
     def test_fixture_captures_preserve_stream_order_controls_and_repeated_values(self):
         events = [("stdout", "\rDownload 50%\rDownload 100%\n"),
                   ("stderr", "WARNING: fixture\n"),
@@ -68,15 +101,25 @@ class OutputTests(unittest.TestCase):
                                       (OSError("executable vanished"), ScriptError), (KeyboardInterrupt(), KeyboardInterrupt)):
                 with self.subTest(failure=failure), patch("songdownloader.media.run", side_effect=failure), \
                      self.assertRaises(expected) as raised:
-                    execute_download(plan_download(checked(), cfg), cfg["tools"])
+                    execute_download(plan_download(checked("SoundCloud"), cfg), cfg["tools"])
                 self.assertIn(str(folder), str(raised.exception))
 
-    def test_failure_cause_survives_later_tool_chatter(self):
+    def test_timeout_is_reported_once_without_progress_records_or_cleanup(self):
+        stream = io.StringIO()
+        bar = DownloadProgress(stream, interactive=True, messages=False)
         with self.assertRaises(ScriptError) as raised:
             run([sys.executable, "-c", "import sys; print('decoder failed: invalid input'); "
-                 "[print('[tool] routine cleanup') for _ in range(30)]; sys.exit(7)"], quiet=True)
-        self.assertIn("decoder failed", str(raised.exception))
-        self.assertIn("Exitcode 7", str(raised.exception))
+                 "print('ERROR:'); print('  [download] Read timed out.'); "
+                 f"[print('\x1b[36m' + {update(downloaded=87, eta=311).strip()!r} + '\x1b[0m') for _ in range(30)]; "
+                 "[print('[tool] routine cleanup') for _ in range(30)]; sys.exit(7)"],
+                quiet=True, on_line=bar.line)
+        message = str(raised.exception)
+        self.assertEqual(message.count("Read timed out"), 1)
+        self.assertIn("Exitcode 7", message)
+        self.assertNotIn(PREFIX, message)
+        self.assertNotIn("routine cleanup", message)
+        self.assertNotIn("ERROR:", stream.getvalue())
+        self.assertIn("87.0%", stream.getvalue())
 
     def test_warning_continuations_and_repeated_finished_records(self):
         stream = io.StringIO()
@@ -191,7 +234,7 @@ class WindowsConsoleTests(unittest.TestCase):
         stdout = "".join(text for stream, text in result["events"] if stream == "stdout")
         stderr = "".join(text for stream, text in result["events"] if stream == "stderr")
         combined = "".join(text for _, text in result["events"])
-        result["normalized_transcript"] = combined.replace("\n", "").replace(str(folder), "<fixture>")
+        result["normalized_transcript"] = combined.replace("\n  ", "").replace("\n", "").replace(str(folder), "<fixture>")
         self.assertEqual(stdout.count("Songvorschläge"), 1)
         self.assertEqual(combined.count("Songvorschläge"), 1)
         self.assertIn("HTTP 429", stdout)

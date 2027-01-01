@@ -4,16 +4,17 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import uuid
 
 from . import __version__
 from .console import interactive_terminal
+from .diagnostics import clean_text
 from .installation import user_directory
 from .maintenance import (RECEIPT, cleanup, idle, inventory, owned_root, preview,
                           remove_files, safe, slot_files)
-from .setup_windows import OWNER, path_entries, read_json, registry_path, set_registry_path, write_json
+from .setup_windows import OWNER, checked, digest, path_entries, read_json, registry_path, set_registry_path, write_json
+from .terminal import write_lines
 
 
 @contextmanager
@@ -71,10 +72,10 @@ def check_payload(payload, record):
 
 def verify(folder):
     exe = folder / "sd.exe"
-    output = subprocess.check_output([exe, "--version"], timeout=45).decode().strip()
+    output = checked([exe, "--version"], timeout=45).strip()
     if output != f"SongDownloader {__version__}":
-        raise ValueError(f"Unexpected application version: {output}")
-    subprocess.run([exe, "--check-bundle"], check=True, timeout=180)
+        raise ValueError(f"Unexpected application version: {clean_text(output)}")
+    checked([exe, "--check-bundle"], timeout=180)
 
 
 def installed(root):
@@ -121,7 +122,7 @@ def activate(root, stage, retired, previous, path, getter, setter):
         if previous:
             folder.rename(retired)
         stage.rename(folder)
-        subprocess.run([folder / "sd.exe", "--version"], check=True, timeout=45)
+        checked([folder / "sd.exe", "--version"], timeout=45)
         if getter() != path:
             raise ValueError("User PATH changed during startup. Review again.")
         if new != old:
@@ -149,37 +150,54 @@ def install(root, payload, record, *, get_path=registry_path, set_path=set_regis
     added = register(path[0], folder) != path[0]
     if previous and not added and all(previous[k] == record[k] for k in record):
         verify(folder)
-        print(f"Already installed and verified: {folder / 'sd.exe'}")
+        write_lines("Already installed and verified", f"  Launcher: {folder / 'sd.exe'}", tone="success")
         return 0
     required = sum(p.stat().st_size for p in payload.rglob("*") if p.is_file())
     if shutil.disk_usage(root if root.exists() else root.parent).free < required + 64 * 1024**2:
         raise OSError(f"Insufficient free space for {required} bytes plus 64 MiB under {root}")
+    action = f"Update {previous['version']} -> {record['version']}" if previous else f"Install {record['version']}"
+    lines = [
+        f"{action} (offline)",
+        f"  Stage: {stage}",
+        f"  Free space required: {required / 1024**2 + 64:.1f} MiB",
+        f"  Launcher: {folder / 'sd.exe'}",
+        f"  {'Add to' if added else 'Keep in'} user PATH: {folder}",
+        f"  Settings (preserved): {user_directory('APPDATA') / 'songdl.local.json'}",
+        "  Music and logs stay in place.",
+    ]
     if previous:
-        print(f"Current {previous['version']} ({previous['source']}). Retain previous folder at {retired}")
-    print(f"Install {record['version']} ({record['source']}) offline. Stage {required} bytes at {stage}.")
-    print(f"Activate {folder / 'sd.exe'}. {'Add to' if added else 'Keep in'} user PATH: {folder}")
-    print(f"Preserve settings at {user_directory('APPDATA') / 'songdl.local.json'}, music and logs.")
+        lines.append(f"  Retain previous version at: {retired}")
+    write_lines(*lines, tone="phase")
     if not consent():
         return 1
-    if installed(root) != previous:
-        raise ValueError("Installation changed during preview.")
-    if not root.exists():
-        root.mkdir()
-        write_json(root / "owner.json", OWNER)
-    shutil.copytree(payload, stage)
-    check_payload(stage, record)
-    verify(stage)
-    receipt = dict(record, path_added=added or bool(previous and previous["path_added"]))
-    write_json(stage / RECEIPT, receipt)
-    idle(root)
-    if installed(root) != previous or get_path() != path:
-        raise ValueError(f"Installation or PATH changed. Verified files retained at {stage}")
-    conflicts(folder, path[0])
-    if previous:
-        verify_current(folder, previous)
-    verify_current(stage, receipt)
-    activate(root, stage, retired, previous, path, get_path, set_path)
-    print(f"Installed. Restart the terminal host, then run sd --version. Immediate use: {folder / 'sd.exe'}")
+    try:
+        if installed(root) != previous:
+            raise ValueError("Installation changed during preview.")
+        write_lines("Stage and verify the offline bundle", tone="phase")
+        if not root.exists():
+            root.mkdir()
+            write_json(root / "owner.json", OWNER)
+        shutil.copytree(payload, stage)
+        check_payload(stage, record)
+        verify(stage)
+        receipt = dict(record, path_added=added or bool(previous and previous["path_added"]))
+        write_json(stage / RECEIPT, receipt)
+        idle(root)
+        if installed(root) != previous or get_path() != path:
+            raise ValueError("Installation or PATH changed.")
+        conflicts(folder, path[0])
+        if previous:
+            verify_current(folder, previous)
+        verify_current(stage, receipt)
+        write_lines("Activate the launcher", tone="phase")
+        activate(root, stage, retired, previous, path, get_path, set_path)
+    except (Exception, KeyboardInterrupt) as error:
+        error.add_note(f"  Check any staged files at: {stage}")
+        if previous:
+            error.add_note(f"  Check the prior installation at: {folder} or {retired}")
+        raise
+    write_lines("Installed", "  Restart the terminal, then run sd --version.",
+                f"  Run immediately: {folder / 'sd.exe'}", tone="success")
     return 0
 
 
@@ -223,19 +241,33 @@ def main():
     parser = argparse.ArgumentParser(description="SongDownloader offline Windows setup", allow_abbrev=False)
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--uninstall", action="store_true", help="remove the active standalone installation")
+    actions.add_argument("--uninstall-all", action="store_true", help="review removal of all owned SongDownloader data")
     actions.add_argument("--cleanup", action="store_true", help="review inactive versions and cached downloads")
     actions.add_argument("--verify", action="store_true", help="check embedded files and run offline startup tests")
+    parser.add_argument("--expected-version", help=argparse.SUPPRESS)
+    parser.add_argument("--expected-active-digest", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         platform_check()
+        if args.expected_version is not None and (args.expected_version != __version__ or
+                args.uninstall or args.uninstall_all or args.cleanup or args.verify):
+            raise ValueError("Setup does not match the expected installation version.")
         base = Path(sys._MEIPASS)
         payload = base / "payload"
         if args.verify:
             check_payload(payload, read_json(base / "inventory.json"))
             verify(payload)
+            write_lines("Offline bundle verified", tone="success")
             return 0
         root = user_directory("LOCALAPPDATA")
+        if args.uninstall_all:
+            from .full_uninstall import uninstall_all
+            return uninstall_all(root, user_directory("APPDATA"))
         with maintenance_lock():
+            if args.expected_active_digest is not None:
+                receipt = safe(root / "bin" / RECEIPT)
+                if not receipt.is_file() or digest(receipt) != args.expected_active_digest:
+                    raise ValueError("Active standalone installation changed after update review.")
             if args.uninstall:
                 return uninstall(root)
             if args.cleanup:
@@ -244,6 +276,7 @@ def main():
                 raise ValueError("An interactive Windows console is required.")
             return install(root, payload, read_json(base / "inventory.json"))
     except (Exception, KeyboardInterrupt) as error:
-        print(f"Setup incomplete: {error}. Inspect retained files under {os.environ.get('LOCALAPPDATA')}\\SongDownloader "
-              "before retrying.", file=sys.stderr)
-        return 130 if isinstance(error, KeyboardInterrupt) else 1
+        interrupted = isinstance(error, KeyboardInterrupt)
+        write_lines("Setup incomplete", *str(error).splitlines(), *getattr(error, "__notes__", ()),
+                    stream=sys.stderr, tone="warning" if interrupted else "error")
+        return 130 if interrupted else 1

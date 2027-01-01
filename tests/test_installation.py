@@ -19,6 +19,20 @@ from songdownloader.diagnostics import Diagnostics
 
 
 class InstallationTests(unittest.TestCase):
+    def test_setup_child_reports_a_sanitized_failure_and_suppresses_success_output(self):
+        with redirect_stdout(io.StringIO()) as output:
+            setup.checked([sys.executable, "-c", "print('routine package inventory')"])
+        self.assertEqual(output.getvalue(), "")
+        with self.assertRaises(RuntimeError) as failure:
+            setup.checked([sys.executable, "-c",
+                           "import sys; print('Read timed out at https://example.test/signed?token=private', "
+                           "file=sys.stderr); sys.exit(7)"])
+        message = str(failure.exception)
+        self.assertIn("code 7", message)
+        self.assertIn("Read timed out", message)
+        self.assertNotIn("https://", message)
+        self.assertNotIn("private", message)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -306,6 +320,14 @@ class InstalledLauncherTests(unittest.TestCase):
                 arguments, cwd = json.loads(result.stdout)
                 self.assertEqual(arguments, args)
                 self.assertEqual(Path(cwd), scratch)
+            shutil.copyfile(repository / "songdl.py", app / "songdl.py")
+            shutil.copytree(repository / "songdownloader", app / "songdownloader",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            help_result = subprocess.run([str(launcher), "--help"], cwd=scratch, capture_output=True,
+                                         text=True, encoding="utf-8", timeout=30)
+            self.assertEqual(help_result.returncode, 0, help_result.stderr)
+            self.assertTrue(help_result.stdout.startswith("Aufruf: songdl [url] [-h | --help]"))
+            self.assertNotIn("\x1b", help_result.stdout)
             (root / "active.txt").write_text(str(repository))
             result = subprocess.run([str(launcher)], capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1)

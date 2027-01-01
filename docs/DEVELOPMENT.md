@@ -92,7 +92,9 @@ Run from the checkout root. The names in the middle column are unittest modules.
 | Change under review | Focused modules | Observe |
 | --- | --- | --- |
 | Arguments, help, saved values or import | `tests.test_cli_config`, `tests.test_configuration_import` | Offline information, path bases, decline and no-op cases, backups, concurrent edits |
-| URL handling and provider choices | `tests.test_progress_and_urls`, `tests.test_soundcloud`, `tests.test_spotify` | One selected item, no fallback after refusal or expiry, no media before approval |
+| Direct YouTube transfer recovery | `tests.test_download_retry` | Local HTTP reset and read timeout, exact remaining range and reconstructed bytes, real WebM-to-MP3 conversion, malformed responses, retry limits and cancellation |
+| Installed maintenance | `tests.test_installed_maintenance` | Offline release fixtures, asset verification, source archive validation, full removal and preservation of unrelated data |
+| URL handling and provider choices | `tests.test_progress_and_urls`, `tests.test_soundcloud`, `tests.test_spotify` | One selected item, refusal and expiry, no media before approval, and successful download-only conversion without post-download lookups |
 | Recommendations, templates and tags | `tests.test_selection`, `tests.test_configurable_filing`, `tests.test_workflow` | Displayed paths, optional fields, refusal, collision and retained file state |
 | Terminal and log output | `tests.test_terminal_output`, `tests.test_diagnostics` | Real terminal constraints, separate streams, opt-in logging and sanitization |
 | Recognition probe | `tests.test_recognition_probe` | Controlled failures, input limits and unchanged recordings |

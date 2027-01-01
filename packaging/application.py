@@ -12,5 +12,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--check-bundle"]:
         from songdownloader.bundle_check import check_runtime
         check_runtime()
+    elif len(sys.argv) == 4 and sys.argv[1] == "--maintenance-worker":
+        from songdownloader.installed_maintenance import worker
+        raise SystemExit(worker(*sys.argv[2:]))
     else:
         raise SystemExit(main())

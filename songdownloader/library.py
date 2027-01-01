@@ -1,7 +1,6 @@
 """Safe library paths and confirmed tag writing on a working copy."""
 import os
 from pathlib import Path
-import re
 import shutil
 import tempfile
 
@@ -10,19 +9,7 @@ from mutagen import MutagenError
 
 from .tools import ScriptError
 from .diagnostics import DISABLED, file_exists
-from .filing import relative_path
-
-
-def component(value):
-    text = re.sub(
-        r'[<>:"/\\|?*\x00-\x1f\x7f]',
-        "_",
-        str(value)
-    ).strip().rstrip(". ")
-
-    if not text or text in {".", ".."}: text = "_"
-    if re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?", text): text = "_" + text
-    return text[:100].rstrip(". ")
+from .filing import component, relative_path
 
 
 def target_path(output, audio, metadata, *, layout="album", path_template=""):
